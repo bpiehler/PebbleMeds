@@ -24,7 +24,7 @@ PebbleMeds delivers quiet, wrist-based medication reminders with simple one-butt
 
 ### How It Works
 
-Configure your medications using the Pebble phone app. Your schedule syncs to the watch, which handles all reminders independently — no phone connection needed once synced. When a dose is due, your watch vibrates and displays the medication details. Press the top button to confirm you took it, the bottom to skip it, or the middle to snooze for a few minutes.
+Configure your medications using the Pebble phone app. Your schedule syncs to the watch, which handles all reminders independently — no phone connection needed once synced. When a dose is due, your watch vibrates and displays the medication details. Press the middle button to confirm you took it, the bottom to skip it, or the top (or Back) to snooze for a few minutes.
 
 Interval-based medications (like antibiotics taken every 8 hours) reset their timer when you mark a dose as Taken, so the next reminder is always spaced correctly from when you actually took it — not from a fixed clock time.
 
