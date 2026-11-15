@@ -143,6 +143,15 @@ void notifications_schedule_snooze_for(uint8_t med_index, time_t dose_time, uint
     notifications_schedule_wakeups();  // includes the snooze slot
 }
 
+void notifications_drop_snooze(uint8_t med_index, time_t dose_time) {
+    if (persist_read_int(PERSIST_KEY_SNOOZE) <= 0) return;
+    if ((uint8_t)persist_read_int(PERSIST_KEY_SNOOZE_MED) != med_index) return;
+    if ((time_t)persist_read_int(PERSIST_KEY_SNOOZE_DOSE) != dose_time) return;
+    persist_write_int(PERSIST_KEY_SNOOZE,      0);
+    persist_write_int(PERSIST_KEY_SNOOZE_MED,  0xFF);
+    persist_write_int(PERSIST_KEY_SNOOZE_DOSE, 0);
+}
+
 // ---------------------------------------------------------------------------
 // Public: wakeup launch handler
 // ---------------------------------------------------------------------------
@@ -171,7 +180,7 @@ void notifications_handle_wakeup(WakeupId id, int32_t cookie) {
         MedEntry *snooze_med = med_list_get(med_index);
         fire_vibe(snooze_med ? snooze_med->vibePattern : MED_VIBE_SHORT);
         if (snooze_med) {
-            detail_window_push(med_index, dose_ts, DETAIL_MODE_ALERT);
+            detail_window_push(med_index, dose_ts);
         } else {
             dose_list_window_push();  // fallback: med was removed since snooze set
         }
@@ -205,7 +214,7 @@ void notifications_handle_wakeup(WakeupId id, int32_t cookie) {
 
     light_enable_interaction();
     fire_vibe(med_list_get(due_indices[0]) ? med_list_get(due_indices[0])->vibePattern : MED_VIBE_SHORT);
-    detail_window_push(due_indices[0], due_times[0], DETAIL_MODE_ALERT);
+    detail_window_push(due_indices[0], due_times[0]);
     notifications_schedule_wakeups();
 }
 

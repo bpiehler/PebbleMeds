@@ -117,7 +117,7 @@ static void window_unload(Window *window) {
     s_window = NULL;
 }
 
-void confirm_dialog_push(const char *text) {
+Window *confirm_dialog_create(const char *text) {
     if (s_window) window_stack_remove(s_window, false);
     snprintf(s_text, sizeof(s_text), "%s", text);
 
@@ -129,5 +129,9 @@ void confirm_dialog_push(const char *text) {
         .appear = window_appear,
         .unload = window_unload,
     });
-    window_stack_push(s_window, true);
+    return s_window;
+}
+
+void confirm_dialog_push(const char *text) {
+    window_stack_push(confirm_dialog_create(text), true);
 }

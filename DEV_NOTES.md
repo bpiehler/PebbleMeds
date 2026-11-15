@@ -103,13 +103,16 @@ The LSP can't resolve `pebble.h` or Pebble SDK types. These are NOT real errors 
 
 `PropertyAnimation` objects must be destroyed via `property_animation_destroy()`, NOT `animation_destroy()`. The stopped handler must clear `s_prop_anim` BEFORE calling `animation_unschedule()` to prevent double-free in re-entrant stopped handler calls.
 
-### Reminder Screen (modeled on the system alarm)
+### Reminder and Dose List (modeled on the system alarm)
 
 The detail window follows the PebbleOS alarm popup (`alarm_popup.c`):
 
 - Up = Snooze, Select = Taken, Down = Skip, with the system action bar icons.
-  In alert mode Back also snoozes. From the list there is no snooze, so Up
-  does nothing and Back just closes.
+  Back also snoozes.
+- The dose list follows the Alarms app list: Select on a row opens an
+  `ActionMenu` (Taken, Skip). The menu hands over to the result dialog with
+  `action_menu_set_result_window()`. The list and the reminder both mark
+  doses through `dose_action_mark()`.
 - The backlight is left to the system (the wakeup handler already lights it
   briefly), so an unanswered reminder costs no extra battery. The reminder
   stays up until answered; if it closes some other way, `window_unload`
