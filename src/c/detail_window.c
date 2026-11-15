@@ -57,6 +57,12 @@ static const GPathInfo DROP_PATH_INFO = {
 static const int8_t WOBBLE_OFFSETS[] = {8, -8, 5, -5, 3, -2, 0};
 #define WOBBLE_STEPS 7
 
+// An unanswered reminder buzzes again each minute, then snoozes itself.
+#define ALERT_REPEAT_MS (60 * 1000)
+#define ALERT_REPEATS   4
+// A reminder that closes itself stops coming back once the dose has this many snoozes.
+#define AUTO_SNOOZE_MAX 3
+
 // ---------------------------------------------------------------------------
 // Window state
 // ---------------------------------------------------------------------------
@@ -82,6 +88,9 @@ static GPath             *s_drop_path;
 static PropertyAnimation *s_prop_anim;
 static AppTimer          *s_wobble_timer;
 static uint8_t            s_wobble_step;
+static AppTimer          *s_alert_timer;
+static uint8_t            s_alert_repeats;
+static bool               s_timed_out;
 
 static uint8_t            s_med_index;
 static time_t             s_dose_time;
@@ -290,6 +299,40 @@ static void wobble_step_cb(void *ctx) {
 }
 
 // ---------------------------------------------------------------------------
+// Repeat alert
+// ---------------------------------------------------------------------------
+
+static void stop_alert_repeat(void) {
+    if (s_alert_timer) {
+        app_timer_cancel(s_alert_timer);
+        s_alert_timer = NULL;
+    }
+}
+
+// Snoozes logged for a dose.
+static uint8_t snooze_count(uint8_t med_index, time_t dose_time) {
+    uint8_t n = 0;
+    for (uint8_t i = 0; i < dose_log_count(); i++) {
+        DoseLogEntry e = dose_log_get(i);
+        if (e.med_index == med_index && e.ts == (uint32_t)dose_time && e.action == DOSE_SNOOZED) n++;
+    }
+    return n;
+}
+
+// Closing the reminder unanswered snoozes it in window_unload.
+static void alert_repeat_cb(void *ctx) {
+    s_alert_timer = NULL;
+    if (s_alert_repeats >= ALERT_REPEATS) {
+        s_timed_out = true;
+        window_stack_remove(s_window, true);
+        return;
+    }
+    s_alert_repeats++;
+    notifications_alert(s_med_index);
+    s_alert_timer = app_timer_register(ALERT_REPEAT_MS, alert_repeat_cb, NULL);
+}
+
+// ---------------------------------------------------------------------------
 // Click handlers
 // ---------------------------------------------------------------------------
 
@@ -303,6 +346,7 @@ static void select_click(ClickRecognizerRef rec, void *ctx) {
         layer_mark_dirty(s_canvas_layer);
         return;
     }
+    stop_alert_repeat();
 
     s_action_taken = true;
     dose_log_record(s_med_index, DOSE_TAKEN, (uint32_t)s_dose_time);
@@ -330,6 +374,7 @@ static void select_click(ClickRecognizerRef rec, void *ctx) {
 
 static void up_click(ClickRecognizerRef rec, void *ctx) {
     if (s_wobble_timer != NULL) return;   // wobble already running
+    stop_alert_repeat();
     s_action_taken = true;
     dose_log_record(s_med_index, DOSE_SNOOZED, (uint32_t)s_dose_time);
     appmessage_send_action(s_med_index, "snooze", (uint32_t)s_dose_time);
@@ -342,6 +387,7 @@ static void up_click(ClickRecognizerRef rec, void *ctx) {
 }
 
 static void down_click(ClickRecognizerRef rec, void *ctx) {
+    stop_alert_repeat();
     s_action_taken = true;
     dose_log_record(s_med_index, DOSE_SKIPPED, (uint32_t)s_dose_time);
     appmessage_send_action(s_med_index, "skipped", (uint32_t)s_dose_time);
@@ -510,12 +556,15 @@ static void window_appear(Window *window) {
 }
 
 static void window_unload(Window *window) {
+    stop_alert_repeat();
     cancel_wobble();
     cancel_current_anim();
 
     // Dismissed without an explicit action in alert context → implicit snooze.
     // In browse mode, dismissing with no action is harmless.
-    if (!s_action_taken && s_mode == DETAIL_MODE_ALERT) {
+    // A dose ignored through several snoozes is left unanswered.
+    if (!s_action_taken && s_mode == DETAIL_MODE_ALERT &&
+        !(s_timed_out && snooze_count(s_med_index, s_dose_time) >= AUTO_SNOOZE_MAX)) {
         dose_log_record(s_med_index, DOSE_SNOOZED, (uint32_t)s_dose_time);
         notifications_schedule_snooze(s_med_index, s_dose_time);
     }
@@ -557,6 +606,10 @@ void detail_window_push(uint8_t med_index, time_t dose_time, DetailWindowMode mo
     s_prop_anim    = NULL;
     s_wobble_timer = NULL;
     s_wobble_step  = 0;
+    s_alert_repeats = 0;
+    s_timed_out    = false;
+    s_alert_timer  = (mode == DETAIL_MODE_ALERT)
+                   ? app_timer_register(ALERT_REPEAT_MS, alert_repeat_cb, NULL) : NULL;
 
     s_window = window_create();
     window_set_window_handlers(s_window, (WindowHandlers){
