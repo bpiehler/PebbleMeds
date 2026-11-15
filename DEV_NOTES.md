@@ -113,6 +113,14 @@ The detail window follows the PebbleOS alarm popup (`alarm_popup.c`):
   `ActionMenu` (Taken, Skip). The menu hands over to the result dialog with
   `action_menu_set_result_window()`. The list and the reminder both mark
   doses through `dose_action_mark()`.
+- The row menu adds "Undo Taken 8:00 AM" (or "Undo Skipped 8:00 AM", with
+  the day when not today) for the med's latest mark from the last 24 hours.
+  `dose_action_clear()` removes the log entry and sends `undo` to the phone,
+  which drops it from its log. After an undone Taken of an interval med,
+  both sides set `lastTakenTs` back to the latest Taken dose left, and the
+  phone resends the config. Undoing a dose that is already due shows its
+  reminder again, so it can be answered the right way. Aplite has no undo,
+  to save memory.
 - The backlight is left to the system (the wakeup handler already lights it
   briefly), so an unanswered reminder costs no extra battery. The reminder
   stays up until answered; if it closes some other way, `window_unload`

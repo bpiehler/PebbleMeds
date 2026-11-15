@@ -150,7 +150,7 @@ Defined in `package.json` → auto-generated into C header.
 | `KEY_CONFIG_JSON` | 0 | Phone→Watch | Full config JSON (chunked) |
 | `KEY_CHUNK_INDEX` | 1 | Phone→Watch | Current chunk number |
 | `KEY_CHUNK_TOTAL` | 2 | Phone→Watch | Total chunks |
-| `KEY_ACTION` | 3 | Watch→Phone | "taken", "skipped", "snooze" |
+| `KEY_ACTION` | 3 | Watch→Phone | "taken", "skipped", "snooze", "undo" |
 | `KEY_MED_INDEX` | 4 | Watch→Phone | Index of med acted upon |
 | `KEY_DOSE_TS` | 5 | Watch→Phone | Timestamp of dose |
 | `KEY_REQUEST_SYNC` | 6 | Watch→Phone | Watch requesting config refresh |
