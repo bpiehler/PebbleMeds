@@ -65,6 +65,8 @@ function loadConfig() {
   return null;
 }
 
+// Logs a dose action. Returns false for a Taken or Skipped the watch sent
+// again because it missed the reply, which is already logged.
 function logDoseAction(action, medIndex, ts) {
   var key = 'pebble_meds_log';
   var log = [];
@@ -72,6 +74,9 @@ function logDoseAction(action, medIndex, ts) {
     if (typeof localStorage !== 'undefined') {
       var raw = localStorage.getItem(key);
       if (raw) { try { log = JSON.parse(raw); } catch (e) {} }
+      var last = log[log.length - 1];
+      if (last && last.medIndex === medIndex && last.ts === ts && last.status === action &&
+          (action === 'taken' || action === 'skipped')) return false;
       log.push({ medIndex: medIndex, ts: ts, status: action });
       if (log.length > 500) log = log.slice(log.length - 500);
       localStorage.setItem(key, JSON.stringify(log));
@@ -79,6 +84,7 @@ function logDoseAction(action, medIndex, ts) {
   } catch (e) {
     console.log('localStorage: logDoseAction failed: ' + e.message);
   }
+  return true;
 }
 
 function getConfigUrl() {
@@ -93,7 +99,11 @@ function getConfigUrl() {
   return CONFIG_URL;
 }
 
+// Bumped by each config send, so a newer send stops an older one.
+var sendGen = 0;
+
 function sendConfigToWatch(cfg) {
+  var gen = ++sendGen;
   try {
     var json = JSON.stringify(cfg);
     var chunks = [];
@@ -105,6 +115,7 @@ function sendConfigToWatch(cfg) {
     console.log('Sending config in ' + total + ' chunk(s), total ' + json.length + ' bytes');
 
     var sendChunk = function(idx) {
+      if (gen !== sendGen) return;
       if (idx >= total) {
         console.log('Config send complete');
         return;
@@ -201,7 +212,7 @@ Pebble.addEventListener('appmessage', function (e) {
       var medIndex = msg[KEY_MED_INDEX];
       var doseTs   = msg[KEY_DOSE_TS] || Math.floor(Date.now() / 1000);
 
-      logDoseAction(action, medIndex, doseTs);
+      if (!logDoseAction(action, medIndex, doseTs)) return;
 
       if (action === 'taken') {
         var cfg = loadConfig();
