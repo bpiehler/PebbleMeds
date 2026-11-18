@@ -29,6 +29,12 @@ static void fire_vibe(uint8_t vibe_pattern) {
     }
 }
 
+void notifications_alert(uint8_t med_index) {
+    MedEntry *med = med_list_get(med_index);
+    light_enable_interaction();
+    fire_vibe(med ? med->vibePattern : MED_VIBE_SHORT);
+}
+
 // ---------------------------------------------------------------------------
 // Snoozed doses: one entry per dose, each with the time it comes back
 // ---------------------------------------------------------------------------
@@ -185,25 +191,59 @@ void notifications_schedule_wakeups(void) {
 // Public: snooze. Save the dose and when it comes back, then reschedule.
 // ---------------------------------------------------------------------------
 
-void notifications_schedule_snooze(uint8_t med_index, time_t dose_time) {
+void notifications_schedule_snoozes(const uint8_t *meds, const time_t *doses, uint8_t n) {
     AppSettings *settings  = med_list_get_settings();
     uint16_t snooze_mins   = (settings->snoozeMins > 0) ? settings->snoozeMins : 15;
+    uint32_t until         = (uint32_t)(time(NULL) + (time_t)snooze_mins * 60);
     Snooze list[MED_MAX];
     uint8_t count = snoozes_read(list);
-    // A dose snoozed again, or a later dose of the same med, takes the med's entry.
-    uint8_t slot = count;
-    for (uint8_t i = 0; i < count; i++) {
-        if (list[i].med_index == med_index) { slot = i; break; }
+    for (uint8_t k = 0; k < n; k++) {
+        // A dose snoozed again, or a later dose of the same med, takes the med's entry.
+        uint8_t slot = count;
+        for (uint8_t i = 0; i < count; i++) {
+            if (list[i].med_index == meds[k]) { slot = i; break; }
+        }
+        if (slot == MED_MAX) slot = 0;
+        list[slot] = (Snooze){ .until = until, .dose_ts = (uint32_t)doses[k], .med_index = meds[k] };
+        if (slot == count) count++;
     }
-    if (slot == MED_MAX) slot = 0;
-    list[slot] = (Snooze){
-        .until     = (uint32_t)(time(NULL) + (time_t)snooze_mins * 60),
-        .dose_ts   = (uint32_t)dose_time,
-        .med_index = med_index,
-    };
-    if (slot == count) count++;
     snoozes_write(list, count);
     notifications_schedule_wakeups();  // includes the snooze slot
+}
+
+void notifications_schedule_snooze(uint8_t med_index, time_t dose_time) {
+    notifications_schedule_snoozes(&med_index, &dose_time, 1);
+}
+
+// Takes every snoozed dose due by `by` out of the saved list, sorted by dose time.
+static uint8_t take_due_snoozes(time_t by, uint8_t *meds, time_t *doses, uint8_t max) {
+    Snooze list[MED_MAX];
+    uint8_t count = snoozes_read(list);
+    uint8_t keep = 0, n = 0;
+    for (uint8_t i = 0; i < count; i++) {
+        if (list[i].until > (uint32_t)by) {
+            list[keep++] = list[i];
+            continue;
+        }
+        if (!med_list_get(list[i].med_index) || n >= max) continue;  // med removed
+        int j = n++;
+        while (j > 0 && doses[j - 1] > (time_t)list[i].dose_ts) {
+            meds[j] = meds[j - 1];
+            doses[j] = doses[j - 1];
+            j--;
+        }
+        meds[j] = list[i].med_index;
+        doses[j] = (time_t)list[i].dose_ts;
+    }
+    if (keep != count) snoozes_write(list, keep);
+    return n;
+}
+
+// Shows the first due dose and queues the rest behind it.
+static void show_due(const uint8_t *meds, const time_t *doses, uint8_t n) {
+    notifications_alert(meds[0]);
+    detail_window_push(meds[0], doses[0], DETAIL_MODE_ALERT);
+    for (uint8_t i = 1; i < n; i++) detail_window_queue(meds[i], doses[i]);
 }
 
 // ---------------------------------------------------------------------------
@@ -218,66 +258,42 @@ void notifications_handle_wakeup(WakeupId id, int32_t cookie) {
         return;
     }
 
-    if (cookie == WAKEUP_COOKIE_SNOOZE) {
-        // Show the earliest snoozed dose. Others due now get the next wakeup.
-        Snooze list[MED_MAX];
-        uint8_t count = snoozes_read(list);
-        uint8_t first = count;
-        for (uint8_t i = 0; i < count; i++) {
-            if (list[i].until <= (uint32_t)(now + 60)
-                    && (first == count || list[i].until < list[first].until)) {
-                first = i;
+    // Due doses and due snoozes, each list sorted by dose time.
+    uint8_t due_meds[2 * MED_MAX];
+    time_t  due_times[2 * MED_MAX];
+    uint8_t due_count = 0;
+
+    if (cookie != WAKEUP_COOKIE_SNOOZE) {
+        // Regular dose wakeup: find all doses due within DUE_WINDOW_SECS of now
+        uint8_t med_count = med_list_count();
+        for (uint8_t i = 0; i < med_count; i++) {
+            MedEntry *med = med_list_get(i);
+            if (!med) continue;
+            // next_dose_time after (now - DUE_WINDOW - 1) gives the dose in the window
+            time_t next = med_list_next_dose_time(med, now - DUE_WINDOW_SECS - 1);
+            if (next >= now - DUE_WINDOW_SECS && next <= now + 60) {
+                int j = due_count++;
+                while (j > 0 && due_times[j - 1] > next) {
+                    due_meds[j] = due_meds[j - 1];
+                    due_times[j] = due_times[j - 1];
+                    j--;
+                }
+                due_meds[j]  = i;
+                due_times[j] = next;
             }
         }
-        if (first == count) {
-            notifications_schedule_wakeups();
-            return;
-        }
-        uint8_t med_index = list[first].med_index;
-        time_t  dose_ts   = (time_t)list[first].dose_ts;
-        list[first] = list[--count];
-        snoozes_write(list, count);
-        notifications_schedule_wakeups();
-        light_enable_interaction();
-        MedEntry *snooze_med = med_list_get(med_index);
-        fire_vibe(snooze_med ? snooze_med->vibePattern : MED_VIBE_SHORT);
-        if (snooze_med) {
-            detail_window_push(med_index, dose_ts, DETAIL_MODE_ALERT);
-        } else {
-            dose_list_window_push();  // fallback: med was removed since snooze set
-        }
-        return;
     }
-
-    // Regular dose wakeup: find all doses due within DUE_WINDOW_SECS of now
-    uint8_t due_count = 0;
-    uint8_t due_indices[MED_MAX];
-    time_t  due_times[MED_MAX];
-
-    uint8_t med_count = med_list_count();
-    for (uint8_t i = 0; i < med_count; i++) {
-        MedEntry *med = med_list_get(i);
-        if (!med) continue;
-        // next_dose_time after (now - DUE_WINDOW - 1) gives the dose in the window
-        time_t next = med_list_next_dose_time(med, now - DUE_WINDOW_SECS - 1);
-        if (next >= now - DUE_WINDOW_SECS && next <= now + 60) {
-            due_indices[due_count] = i;
-            due_times[due_count]   = next;
-            due_count++;
-        }
-    }
-
-    if (due_count == 0) {
-        APP_LOG(APP_LOG_LEVEL_WARNING, "Wakeup fired but no doses found in window");
-        notifications_schedule_wakeups();
-        dose_list_window_push();
-        return;
-    }
-
-    light_enable_interaction();
-    fire_vibe(med_list_get(due_indices[0]) ? med_list_get(due_indices[0])->vibePattern : MED_VIBE_SHORT);
-    detail_window_push(due_indices[0], due_times[0], DETAIL_MODE_ALERT);
+    // A snooze due now cannot have its own wakeup within a minute of this one, so show it too.
+    uint8_t doses = due_count;
+    due_count += take_due_snoozes(now + 60, due_meds + doses, due_times + doses, MED_MAX);
     notifications_schedule_wakeups();
+
+    if (due_count > 0) {
+        show_due(due_meds, due_times, due_count);
+    } else if (cookie != WAKEUP_COOKIE_SNOOZE) {
+        APP_LOG(APP_LOG_LEVEL_WARNING, "Wakeup fired but no doses found in window");
+        dose_list_window_push();
+    }
 }
 
 // ---------------------------------------------------------------------------
