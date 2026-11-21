@@ -24,7 +24,8 @@
 // jsmn token budget for a single med object (worst case ~35 tokens; 64 is ample).
 #define MED_TOKEN_COUNT  64
 
-static char    s_json_buf[JSON_BUF_SIZE];
+static char   *s_json_buf;  // allocated only while config chunks arrive
+static size_t  s_json_size;
 static uint8_t s_expected_chunks = 0;
 static uint8_t s_received_chunks = 0;
 
@@ -332,15 +333,32 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
         uint8_t index = index_t->value->uint8;
         const char *chunk = json_t->value->cstring;
 
+        size_t chunk_len = strlen(chunk);
         if (index == 0) {
+            // Chunks before the last are the same length, unless a name has non-ASCII text.
+            free(s_json_buf);
+            s_json_size = (size_t)total * chunk_len + 1;
+            if (s_json_size > JSON_BUF_SIZE) s_json_size = JSON_BUF_SIZE;
+            s_json_buf  = malloc(s_json_size);
+            if (!s_json_buf) {
+                APP_LOG(APP_LOG_LEVEL_ERROR, "No memory for the config");
+                return;
+            }
             s_json_buf[0]     = '\0';
             s_expected_chunks = total;
             s_received_chunks = 0;
         }
+        if (!s_json_buf) return;  // the first chunk was missed
 
-        size_t cur_len   = strlen(s_json_buf);
-        size_t chunk_len = strlen(chunk);
-        if (cur_len + chunk_len < JSON_BUF_SIZE) {
+        size_t cur_len = strlen(s_json_buf);
+        if (cur_len + chunk_len >= s_json_size && s_json_size < JSON_BUF_SIZE) {
+            char *bigger = realloc(s_json_buf, JSON_BUF_SIZE);
+            if (bigger) {
+                s_json_buf  = bigger;
+                s_json_size = JSON_BUF_SIZE;
+            }
+        }
+        if (cur_len + chunk_len < s_json_size) {
             strcat(s_json_buf, chunk);
             s_received_chunks++;
         } else {
@@ -349,6 +367,8 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
 
         if (s_received_chunks == s_expected_chunks) {
             process_config_json(s_json_buf);
+            free(s_json_buf);
+            s_json_buf = NULL;
         }
     }
 
@@ -379,6 +399,8 @@ void appmessage_init(void) {
 
 void appmessage_deinit(void) {
     app_message_deregister_callbacks();
+    free(s_json_buf);
+    s_json_buf = NULL;
 }
 
 void appmessage_send_action(uint8_t med_index, const char *action, uint32_t dose_ts) {
