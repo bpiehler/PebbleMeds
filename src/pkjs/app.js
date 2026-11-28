@@ -3,7 +3,7 @@
 // Responsibilities:
 //   - Launch the HTML config page when the user opens settings
 //   - Receive config from the page and forward it to the watch via AppMessage
-//   - Receive action events from the watch (Taken/Skipped/Snooze) and log them
+//   - Receive action events from the watch (Taken/Skipped/Snooze/Undo) and log them
 //   - Periodically push Timeline pins for the next 48 hours
 //   - Sync medication list to watch on app launch
 
@@ -79,6 +79,37 @@ function logDoseAction(action, medIndex, ts) {
   } catch (e) {
     console.log('localStorage: logDoseAction failed: ' + e.message);
   }
+}
+
+// Removes a dose's Taken or Skipped entry. After an undone Taken, an interval
+// med counts from its previous Taken dose.
+function undoDoseAction(medIndex, ts) {
+  var log = [];
+  try {
+    var raw = localStorage.getItem('pebble_meds_log');
+    if (raw) log = JSON.parse(raw);
+  } catch (e) {}
+  var undo = require('./undo');
+  var removed = undo.removeMark(log, medIndex, ts);
+  log = removed.log;
+  try {
+    localStorage.setItem('pebble_meds_log', JSON.stringify(log));
+  } catch (e) {
+    console.log('localStorage: undoDoseAction failed: ' + e.message);
+  }
+
+  var cfg = loadConfig();
+  var med = cfg && cfg.meds[medIndex];
+  if (!removed.wasTaken || !med || med.scheduleType !== 'interval') return;
+  var last = undo.lastTaken(log, medIndex);
+  if (last) med.lastTakenTs = last;
+  else delete med.lastTakenTs;
+  saveConfig(cfg);
+  sendConfigToWatch(cfg);
+  try {
+    var timeline = require('./timeline');
+    if (timeline && timeline.pushTimelinePins) timeline.pushTimelinePins(cfg);
+  } catch (e) {}
 }
 
 function getConfigUrl() {
@@ -200,6 +231,11 @@ Pebble.addEventListener('appmessage', function (e) {
       var action   = msg[KEY_ACTION];
       var medIndex = msg[KEY_MED_INDEX];
       var doseTs   = msg[KEY_DOSE_TS] || Math.floor(Date.now() / 1000);
+
+      if (action === 'undo') {
+        undoDoseAction(medIndex, doseTs);
+        return;
+      }
 
       logDoseAction(action, medIndex, doseTs);
 
