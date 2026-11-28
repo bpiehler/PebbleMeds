@@ -117,6 +117,21 @@ void med_list_save_settings(void) {
     persist_write_data(PERSIST_KEY_SETTINGS, &s_settings, sizeof(AppSettings));
 }
 
+// h:m on the day `days` after t's day, in that day's DST state.
+static time_t local_time_at(struct tm t, int days, int h, int m) {
+    t.tm_mday += days;
+    t.tm_hour  = h;
+    t.tm_min   = m;
+    t.tm_sec   = 0;
+    time_t occ = mktime(&t);
+    // mktime keeps t's UTC offset, which is an hour off across a DST change; localtime is not.
+    struct tm *got = localtime(&occ);
+    int diff = (h - got->tm_hour) * 60 + (m - got->tm_min);
+    if (diff > 720) diff -= 1440;
+    if (diff < -720) diff += 1440;
+    return occ + diff * 60;
+}
+
 // NOTE: This function has a pure-JS counterpart in src/pkjs/schedule.js
 // (getNextDoseTimes / getFixedTimes / getIntervalTimes).  Keep the two in
 // sync — any change to scheduling logic here must be reflected there, and
@@ -128,23 +143,15 @@ time_t med_list_next_dose_time(const MedEntry *med, time_t after) {
         time_t best = 0;
         // Check all times for the earliest one today/tomorrow
         for (int i = 0; i < med->timeCount; i++) {
-            struct tm t = t_after;
-            t.tm_hour = med->times[i].h;
-            t.tm_min  = med->times[i].m;
-            t.tm_sec  = 0;
-            time_t occ = mktime(&t);
-            if (occ <= after) occ += 24 * 3600; // Tomorrow
+            time_t occ = local_time_at(t_after, 0, med->times[i].h, med->times[i].m);
+            if (occ <= after) occ = local_time_at(t_after, 1, med->times[i].h, med->times[i].m);
             if (best == 0 || occ < best) best = occ;
         }
         return best;
     } else if (med->scheduleType == SCHEDULE_INTERVAL) {
         // Interval: lastTakenTs + hours (fallback to start time if lastTakenTs is 0)
         if (med->lastTakenTs == 0) {
-            struct tm t = t_after;
-            t.tm_hour = med->startHour;
-            t.tm_min  = med->startMinute;
-            t.tm_sec  = 0;
-            time_t occ = mktime(&t);
+            time_t occ = local_time_at(t_after, 0, med->startHour, med->startMinute);
             if (occ <= after) {
                 // How many intervals have passed since start time today?
                 int seconds_since = (int)(after - occ);
@@ -170,24 +177,9 @@ time_t med_list_next_dose_time(const MedEntry *med, time_t after) {
         // Weekly: find the earliest active day of week within the next 7 days.
         // times[0] is the time-of-day; weekMask bit N is day N (0=Sunday…6=Saturday).
         if (med->weekMask == 0) return 0;
-        struct tm t = t_after;
-        t.tm_hour = med->times[0].h;
-        t.tm_min  = med->times[0].m;
-        t.tm_sec  = 0;
-        time_t occ = mktime(&t);
-        if (occ <= after) occ += 86400;
-        struct tm check = *localtime(&occ);
-        for (int steps = 0; steps < 7; steps++) {
-            int dow = check.tm_wday;
-            if (med->weekMask & (1 << dow)) {
-                time_t candidate = mktime(&check);
-                if (candidate > after) return candidate;
-            }
-            check.tm_mday++;
-            check.tm_hour  = med->times[0].h;
-            check.tm_min   = med->times[0].m;
-            check.tm_sec   = 0;
-            mktime(&check);
+        for (int day = 0; day <= 7; day++) {
+            time_t occ = local_time_at(t_after, day, med->times[0].h, med->times[0].m);
+            if (occ > after && (med->weekMask & (1 << localtime(&occ)->tm_wday))) return occ;
         }
         return 0;
     }
