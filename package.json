@@ -44,7 +44,8 @@
       "Action",
       "MedIndex",
       "DoseTs",
-      "RequestSync"
+      "RequestSync",
+      "TakenTs"
     ],
     "resources": {
       "media": [

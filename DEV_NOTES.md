@@ -31,7 +31,8 @@
 | 19 | DoseLogStore | dose_log.c | 30-entry ring buffer |
 | 20 | uint8 | notifications.c | Snoozed med index |
 | 21 | int32 | notifications.c | Snoozed dose timestamp |
-| 23 | Unsent[] | appmessage.c | Actions the phone has not confirmed yet (max 16) |
+| 23 | OldUnsent[] | appmessage.c | Older versions: unsent actions with no taken time. Moved to key 25 at start |
+| 25 | Unsent[] | appmessage.c | Actions the phone has not confirmed yet (max 16), with the time Taken was pressed |
 
 No key conflicts exist.
 
@@ -86,7 +87,7 @@ First-time upgrade: old index-based pins (`pebble-meds-{index}-{ts}`) from befor
 
 ### Unsent Actions
 
-Taken, Skipped and Snooze are saved on the watch (key 23) before they are
+Taken, Skipped and Snooze are saved on the watch (key 25) before they are
 sent, and removed when the phone confirms each one. If the phone is not
 connected, they wait. When the phone next sends config, for example when the
 app starts with the phone connected, the watch sets that config aside, sends
@@ -99,6 +100,10 @@ Only one config send runs at a time: a newer `sendConfigToWatch()` stops the
 older one, and its chunk 0 restarts the watch's buffer. The watch drops a
 config whose chunks arrive out of order. A failed action is tried again up to
 twice, 3 s apart, while config waits for it.
+
+A Taken carries `TakenTs`, the time it was pressed. An interval med's next
+dose counts from it on both sides, as the config page says. Without it, as
+from an older watch, the phone uses the dose time.
 
 ### AppMessage Chunking
 

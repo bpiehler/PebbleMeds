@@ -17,6 +17,7 @@
 #define KEY_ACTION       MESSAGE_KEY_Action
 #define KEY_MED_INDEX    MESSAGE_KEY_MedIndex
 #define KEY_DOSE_TS      MESSAGE_KEY_DoseTs
+#define KEY_TAKEN_TS     MESSAGE_KEY_TakenTs
 #define KEY_REQUEST_SYNC MESSAGE_KEY_RequestSync
 
 // Chunked JSON reassembly. 16 meds * ~200 bytes each + overhead.
@@ -29,14 +30,23 @@ static uint8_t s_expected_chunks = 0;
 static uint8_t s_received_chunks = 0;
 
 // Actions wait in storage until the phone confirms them.
-#define PERSIST_KEY_UNSENT 23
-#define UNSENT_MAX         16
+#define PERSIST_KEY_UNSENT     25
+#define PERSIST_KEY_OLD_UNSENT 23
+#define UNSENT_MAX             16
 
 typedef struct __attribute__((packed)) {
     uint32_t dose_ts;
     uint8_t  med_index;
-    uint8_t  action;  // index into ACTION_NAMES
+    uint8_t  action;    // index into ACTION_NAMES
+    uint32_t taken_ts;  // when a Taken was pressed, or 0
 } Unsent;
+
+// Unsent as saved under key 23, before it had taken_ts.
+typedef struct __attribute__((packed)) {
+    uint32_t dose_ts;
+    uint8_t  med_index;
+    uint8_t  action;
+} OldUnsent;
 
 static const char *const ACTION_NAMES[] = {"taken", "skipped", "snooze"};
 #define ACTION_COUNT (sizeof(ACTION_NAMES) / sizeof(ACTION_NAMES[0]))
@@ -357,6 +367,22 @@ static void unsent_write(const Unsent *list, uint8_t count) {
     }
 }
 
+// Moves actions saved under key 23 to key 25, with no taken time.
+static void unsent_migrate(void) {
+    int size = persist_get_size(PERSIST_KEY_OLD_UNSENT);
+    if (size <= 0) return;
+    OldUnsent old[UNSENT_MAX];
+    persist_read_data(PERSIST_KEY_OLD_UNSENT, old, sizeof(old));
+    uint8_t count = (uint8_t)(size / (int)sizeof(OldUnsent));
+    if (count > UNSENT_MAX) count = UNSENT_MAX;
+    Unsent list[UNSENT_MAX];
+    for (uint8_t i = 0; i < count; i++) {
+        list[i] = (Unsent){ .dose_ts = old[i].dose_ts, .med_index = old[i].med_index, .action = old[i].action };
+    }
+    if (!persist_exists(PERSIST_KEY_UNSENT)) unsent_write(list, count);
+    persist_delete(PERSIST_KEY_OLD_UNSENT);
+}
+
 // Sends the oldest unsent action, or asks again for config that was set aside.
 static void send_next(void) {
     if (s_sending) return;
@@ -374,6 +400,7 @@ static void send_next(void) {
     dict_write_cstring(iter, KEY_ACTION,    ACTION_NAMES[list[0].action]);
     dict_write_uint8(iter,   KEY_MED_INDEX, list[0].med_index);
     dict_write_uint32(iter,  KEY_DOSE_TS,   list[0].dose_ts);
+    if (list[0].taken_ts) dict_write_uint32(iter, KEY_TAKEN_TS, list[0].taken_ts);
     s_sending = (app_message_outbox_send() == APP_MSG_OK);
 }
 
@@ -476,6 +503,7 @@ void appmessage_init(void) {
     app_message_register_outbox_sent(outbox_sent);
     app_message_register_outbox_failed(outbox_failed);
     app_message_open(768, 256);
+    unsent_migrate();
     send_next();
 }
 
@@ -496,7 +524,9 @@ void appmessage_send_action(uint8_t med_index, const char *action, uint32_t dose
         memmove(list + drop, list + drop + 1, (count - drop - 1) * sizeof(Unsent));
         count--;
     }
-    list[count++] = (Unsent){ .dose_ts = dose_ts, .med_index = med_index, .action = code };
+    // The phone counts an interval med's next dose from this time, as the watch does.
+    uint32_t taken_ts = (strcmp(action, "taken") == 0) ? (uint32_t)time(NULL) : 0;
+    list[count++] = (Unsent){ .dose_ts = dose_ts, .med_index = med_index, .action = code, .taken_ts = taken_ts };
     unsent_write(list, count);
     send_next();
 }

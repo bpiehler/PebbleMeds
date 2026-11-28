@@ -24,6 +24,7 @@ var KEY_ACTION       = 10003;
 var KEY_MED_INDEX    = 10004;
 var KEY_DOSE_TS      = 10005;
 var KEY_REQUEST_SYNC = 10006;
+var KEY_TAKEN_TS     = 10007;
 
 try {
   if (typeof Pebble !== 'undefined' && Pebble.MessageKey) {
@@ -34,6 +35,7 @@ try {
     KEY_MED_INDEX    = Pebble.MessageKey.MedIndex    || KEY_MED_INDEX;
     KEY_DOSE_TS      = Pebble.MessageKey.DoseTs      || KEY_DOSE_TS;
     KEY_REQUEST_SYNC = Pebble.MessageKey.RequestSync || KEY_REQUEST_SYNC;
+    KEY_TAKEN_TS     = Pebble.MessageKey.TakenTs     || KEY_TAKEN_TS;
   }
 } catch (e) {
   console.log('Error initializing message keys: ' + e.message);
@@ -67,7 +69,7 @@ function loadConfig() {
 
 // Logs a dose action. Returns false for a Taken or Skipped the watch sent
 // again because it missed the reply, which is already logged.
-function logDoseAction(action, medIndex, ts) {
+function logDoseAction(action, medIndex, ts, takenTs) {
   var key = 'pebble_meds_log';
   var log = [];
   try {
@@ -77,7 +79,9 @@ function logDoseAction(action, medIndex, ts) {
       var last = log[log.length - 1];
       if (last && last.medIndex === medIndex && last.ts === ts && last.status === action &&
           (action === 'taken' || action === 'skipped')) return false;
-      log.push({ medIndex: medIndex, ts: ts, status: action });
+      var entry = { medIndex: medIndex, ts: ts, status: action };
+      if (takenTs) entry.takenTs = takenTs;
+      log.push(entry);
       if (log.length > 500) log = log.slice(log.length - 500);
       localStorage.setItem(key, JSON.stringify(log));
     }
@@ -211,13 +215,15 @@ Pebble.addEventListener('appmessage', function (e) {
       var action   = msg[KEY_ACTION];
       var medIndex = msg[KEY_MED_INDEX];
       var doseTs   = msg[KEY_DOSE_TS] || Math.floor(Date.now() / 1000);
+      // When Taken was pressed. Watches without it send none, so the dose time stands in.
+      var takenTs  = msg[KEY_TAKEN_TS] || 0;
 
-      if (!logDoseAction(action, medIndex, doseTs)) return;
+      if (!logDoseAction(action, medIndex, doseTs, takenTs)) return;
 
       if (action === 'taken') {
         var cfg = loadConfig();
         if (cfg && cfg.meds[medIndex] && cfg.meds[medIndex].scheduleType === 'interval') {
-          cfg.meds[medIndex].lastTakenTs = doseTs;
+          cfg.meds[medIndex].lastTakenTs = takenTs || doseTs;
           saveConfig(cfg);
           sendConfigToWatch(cfg);
           try {
