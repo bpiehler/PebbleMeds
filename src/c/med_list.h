@@ -60,6 +60,10 @@ void         med_list_init(void);
 void         med_list_deinit(void);
 // Writes the meds and settings to persistent storage.
 void         med_list_save(void);
+// For each saved med, map[i] is the index of the same med (same name and taker)
+// in the current list, or MED_REMOVED. Returns the saved med count.
+#define MED_REMOVED 0xFF
+uint8_t      med_list_match_saved(uint8_t *map);
 uint8_t      med_list_count(void);
 MedEntry    *med_list_get(uint8_t index);
 void         med_list_set_count(uint8_t count);

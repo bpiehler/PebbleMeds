@@ -2,6 +2,7 @@
 #include "med_list.h"
 #include "dose_list_window.h"
 #include "notifications.h"
+#include "dose_log.h"
 #include "jsmn.h"
 #include <pebble.h>
 #include <string.h>
@@ -251,6 +252,11 @@ static void receive_config_part(uint8_t index, uint8_t total, const char *json) 
     }
     parse_settings_object(json, strlen(json));
     med_list_set_count(index);
+    // The saved list is the one before this config: move marks and snoozes to their meds.
+    uint8_t map[MED_MAX];
+    uint8_t old_count = med_list_match_saved(map);
+    dose_log_remap(map, old_count);
+    notifications_remap(map, old_count);
     med_list_save();
     s_expected_chunks = 0;
     s_received_chunks = 0;

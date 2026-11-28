@@ -80,6 +80,18 @@ function logDoseAction(action, medIndex, ts) {
   }
 }
 
+// Moves the saved log's entries to their meds' places in the new config.
+function remapSavedLog(oldCfg, newCfg) {
+  try {
+    var raw = localStorage.getItem('pebble_meds_log');
+    if (!raw || !oldCfg) return;
+    var log = require('./log_remap').remapLog(JSON.parse(raw), oldCfg, newCfg);
+    localStorage.setItem('pebble_meds_log', JSON.stringify(log));
+  } catch (e) {
+    console.log('localStorage: remapSavedLog failed: ' + e.message);
+  }
+}
+
 function getConfigUrl() {
   try {
     var cfg = loadConfig();
@@ -173,6 +185,7 @@ Pebble.addEventListener('webviewclosed', function (e) {
   }
 
   if (cfg) {
+    remapSavedLog(loadConfig(), cfg);
     saveConfig(cfg);
     sendConfigToWatch(cfg);
     try {

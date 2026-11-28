@@ -1,4 +1,5 @@
 #include "dose_log.h"
+#include "med_list.h"
 
 // Persist key 19: ring-buffer dose log
 // Layout: { uint8_t count; uint8_t head; DoseLogEntry entries[32]; }
@@ -52,4 +53,13 @@ DoseLogEntry dose_log_get(uint8_t index) {
     // index 0 = oldest, count-1 = newest
     uint8_t ring_index = (s_store.head - s_store.count + index + DOSE_LOG_MAX) % DOSE_LOG_MAX;
     return s_store.entries[ring_index];
+}
+
+void dose_log_remap(const uint8_t *map, uint8_t n) {
+    // Entries of removed meds stay, matching no med, until newer ones replace them.
+    for (uint8_t r = 0; r < DOSE_LOG_MAX; r++) {
+        uint8_t from = s_store.entries[r].med_index;
+        s_store.entries[r].med_index = (from < n) ? map[from] : MED_REMOVED;
+    }
+    persist_write_data(PERSIST_KEY_DOSE_LOG, &s_store, sizeof(DoseLogStore));
 }

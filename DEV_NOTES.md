@@ -100,6 +100,18 @@ tries a failed message 3 more times.
 - The phone and the watch ship together in the pbw, so the message format can
   change freely. Only the config page's output must stay compatible.
 
+### Marks Follow Their Med
+
+The dose log and the snooze keep a med index. When a config deletes, moves or
+adds meds, the watch matches each med of the saved list to the new list by
+name and taker (`med_list_match_saved`), trying the same index first. It moves
+log entries and the snooze to the new index. Log entries of a med that is gone
+match no med, and its snooze is dropped. The phone does the same to its log
+when the config page is saved (`log_remap.js`), matching by `medId` when both
+meds have one. So a renamed med keeps its marks on the phone but not on the
+watch, which has no `medId`. Unsent actions need no remap, since they go
+before a config.
+
 ### Timeline Pin Cleanup API
 
 The Rebble app (v1.0.6.8+) exposes `Pebble.deleteTimelinePin(id)` in addition to `insertTimelinePin`. This is a local API — remote timeline pins (`getAccountToken`/`getWatchToken`) are not supported. The `deleteTimelinePin` call is synchronous/fire-and-forget (no success/failure callbacks).

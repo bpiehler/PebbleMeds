@@ -136,6 +136,19 @@ void notifications_schedule_snooze(uint8_t med_index, time_t dose_time) {
     notifications_schedule_wakeups();  // includes the snooze slot
 }
 
+void notifications_remap(const uint8_t *map, uint8_t n) {
+    if (persist_read_int(PERSIST_KEY_SNOOZE) <= 0) return;
+    uint8_t med_index = (uint8_t)persist_read_int(PERSIST_KEY_SNOOZE_MED);
+    uint8_t to = (med_index < n) ? map[med_index] : MED_REMOVED;
+    if (to == MED_REMOVED) {
+        persist_write_int(PERSIST_KEY_SNOOZE,      0);
+        persist_write_int(PERSIST_KEY_SNOOZE_MED,  0xFF);
+        persist_write_int(PERSIST_KEY_SNOOZE_DOSE, 0);
+    } else {
+        persist_write_int(PERSIST_KEY_SNOOZE_MED, to);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Public: wakeup launch handler
 // ---------------------------------------------------------------------------
