@@ -82,6 +82,15 @@ bool dose_log_is_marked(uint8_t med_index, uint32_t ts) {
     return has_entry(med_index, DOSE_TAKEN, ts) || has_entry(med_index, DOSE_SKIPPED, ts);
 }
 
+time_t dose_log_next_open(uint8_t med_index, const MedEntry *med, time_t after) {
+    time_t t = med_list_next_dose_time(med, after);
+    // A few early answers at most, as the reminder only offers the next dose.
+    for (uint8_t k = 0; k < 4 && t > 0 && dose_log_is_marked(med_index, (uint32_t)t); k++) {
+        t = med_list_next_dose_time(med, t);
+    }
+    return t;
+}
+
 bool dose_log_covers(uint8_t med_index, uint32_t ts) {
     if (ts < s_store.since) return false;
     return med_index >= MED_MAX || ts >= s_med_since[med_index];

@@ -95,6 +95,8 @@ oldest. A reminder or snooze for a dose that is already marked is dropped.
   so a new or moved dose time does not show as missed at once.
 - Repeat snoozes of one dose share one log entry, so snoozes do not push
   out the marks.
+- A dose taken or skipped before its time is done, so the list shows the
+  dose after it (`dose_log_next_open`), also after the app restarts.
 
 ### Timeline Pin Management
 

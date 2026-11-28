@@ -46,7 +46,7 @@ static void build_rows(uint8_t skip_med_index, time_t skip_after) {
                       && !dose_log_is_marked(i, (uint32_t)last);
         s_rows[s_row_count++] = (DoseRow){
             .med_index = i,
-            .dose_time = missed ? last : med_list_next_dose_time(med, base),
+            .dose_time = missed ? last : dose_log_next_open(i, med, base),
             .missed    = missed,
         };
     }
