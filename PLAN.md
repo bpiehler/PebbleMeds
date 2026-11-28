@@ -165,7 +165,7 @@ Defined in `package.json` → auto-generated into C header.
 - Rows sorted chronologically by next scheduled dose time.
 - Row format: `[HH:MM] Med Name — Taker (Dose)`
 - Privacy mode: `[HH:MM] Medication Due — Taker`
-- Select → opens Detail View.
+- Select → opens an action menu (Taken, Skip).
 
 ### 2. Detail View
 - Centered pill shape drawn with GDraw primitives (`#ifdef PBL_COLOR` for color fill, white on monochrome).
