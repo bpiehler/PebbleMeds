@@ -122,12 +122,32 @@ static GColor gcolor_from_name(const char *name) {
     return GColorWhite;
 }
 
-static PillShape shape_from_name(const char *name) {
-    if (strcmp(name, "oval") == 0)   return SHAPE_OVAL;
-    if (strcmp(name, "shield") == 0) return SHAPE_SHIELD;
-    if (strcmp(name, "oblong") == 0) return SHAPE_OBLONG;
-    if (strcmp(name, "drop") == 0)   return SHAPE_DROP;
-    return SHAPE_ROUND;
+// Reads a string token as its place in names, or 0 if it is none of them.
+static uint8_t jsmn_pick(const char *js, jsmntok_t *tok, const char *const *names, uint8_t n) {
+    for (uint8_t i = 1; i < n; i++) {
+        if (jsmn_eq(js, tok, names[i])) return i;
+    }
+    return 0;
+}
+
+// In PillShape, MedVibePattern and ScheduleType order.
+static const char *const SHAPE_NAMES[] = { "round", "oval", "shield", "oblong", "drop" };
+static const char *const VIBE_NAMES[]  = { "short", "long", "double" };
+static const char *const SCHEDULE_NAMES[] = { "fixed", "interval", "weekly" };
+
+// MedEntry number fields, all read the same way.
+typedef struct { const char *key; uint8_t offset; uint8_t size; } NumField;
+#define NUM_FIELD(f) { #f, offsetof(MedEntry, f), sizeof(((MedEntry *)0)->f) }
+static const NumField NUM_FIELDS[] = {
+    NUM_FIELD(weekMask), NUM_FIELD(intervalHours), NUM_FIELD(startHour),
+    NUM_FIELD(startMinute), NUM_FIELD(lastTakenTs),
+};
+
+static const NumField *num_field(const char *js, jsmntok_t *key) {
+    for (unsigned i = 0; i < ARRAY_LENGTH(NUM_FIELDS); i++) {
+        if (jsmn_eq(js, key, NUM_FIELDS[i].key)) return &NUM_FIELDS[i];
+    }
+    return NULL;
 }
 
 // ---------------------------------------------------------------------------
@@ -147,7 +167,15 @@ static void parse_med_object(const char *js, size_t len, MedEntry *med) {
         jsmntok_t *key = &tokens[j];
         jsmntok_t *val = &tokens[j + 1];
 
-        if (jsmn_eq(js, key, "taker")) {
+        const NumField *nf = num_field(js, key);
+        if (nf) {
+            uint32_t v = (uint32_t)jsmn_toi(js, val);
+            uint8_t *dst = (uint8_t *)med + nf->offset;
+            if (nf->size == 1) *dst = (uint8_t)v;
+            else if (nf->size == 2) *(uint16_t *)dst = (uint16_t)v;
+            else *(uint32_t *)dst = v;
+
+        } else if (jsmn_eq(js, key, "taker")) {
             jsmn_str(js, val, med->taker, sizeof(med->taker));
 
         } else if (jsmn_eq(js, key, "name")) {
@@ -157,34 +185,10 @@ static void parse_med_object(const char *js, size_t len, MedEntry *med) {
             jsmn_str(js, val, med->dose, sizeof(med->dose));
 
         } else if (jsmn_eq(js, key, "scheduleType")) {
-            char buf[16];
-            jsmn_str(js, val, buf, sizeof(buf));
-            if (strcmp(buf, "interval") == 0)
-                med->scheduleType = SCHEDULE_INTERVAL;
-            else if (strcmp(buf, "weekly") == 0)
-                med->scheduleType = SCHEDULE_WEEKLY;
-            else
-                med->scheduleType = SCHEDULE_FIXED;
-
-        } else if (jsmn_eq(js, key, "weekMask")) {
-            med->weekMask = (uint8_t)jsmn_toi(js, val);
-
-        } else if (jsmn_eq(js, key, "intervalHours")) {
-            med->intervalHours = (uint8_t)jsmn_toi(js, val);
-
-        } else if (jsmn_eq(js, key, "startHour")) {
-            med->startHour = (uint8_t)jsmn_toi(js, val);
-
-        } else if (jsmn_eq(js, key, "startMinute")) {
-            med->startMinute = (uint8_t)jsmn_toi(js, val);
-
-        } else if (jsmn_eq(js, key, "lastTakenTs")) {
-            med->lastTakenTs = (uint32_t)jsmn_toi(js, val);
+            med->scheduleType = jsmn_pick(js, val, SCHEDULE_NAMES, ARRAY_LENGTH(SCHEDULE_NAMES));
 
         } else if (jsmn_eq(js, key, "shape")) {
-            char buf[16];
-            jsmn_str(js, val, buf, sizeof(buf));
-            med->shape = shape_from_name(buf);
+            med->shape = jsmn_pick(js, val, SHAPE_NAMES, ARRAY_LENGTH(SHAPE_NAMES));
 
         } else if (jsmn_eq(js, key, "color")) {
             char buf[48];
@@ -192,14 +196,7 @@ static void parse_med_object(const char *js, size_t len, MedEntry *med) {
             med->color = gcolor_from_name(buf);
 
         } else if (jsmn_eq(js, key, "vibePattern")) {
-            char buf[8];
-            jsmn_str(js, val, buf, sizeof(buf));
-            if (strcmp(buf, "long") == 0)
-                med->vibePattern = MED_VIBE_LONG;
-            else if (strcmp(buf, "double") == 0)
-                med->vibePattern = MED_VIBE_DOUBLE;
-            else
-                med->vibePattern = MED_VIBE_SHORT;
+            med->vibePattern = jsmn_pick(js, val, VIBE_NAMES, ARRAY_LENGTH(VIBE_NAMES));
 
         } else if (jsmn_eq(js, key, "times") && val->type == JSMN_ARRAY) {
             uint8_t count = (uint8_t)(val->size > 4 ? 4 : val->size);
@@ -244,9 +241,7 @@ static void parse_settings_object(const char *js, size_t len) {
         if (jsmn_eq(js, key, "snoozeMins")) {
             s->snoozeMins = (uint16_t)jsmn_toi(js, val);
         } else if (jsmn_eq(js, key, "privacyMode")) {
-            char buf[8];
-            jsmn_str(js, val, buf, sizeof(buf));
-            s->privacyMode = (strcmp(buf, "true") == 0);
+            s->privacyMode = (val->type == JSMN_PRIMITIVE && js[val->start] == 't');
         }
         j += jsmn_subtree_size(tokens, j);
     }
