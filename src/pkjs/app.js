@@ -97,7 +97,8 @@ var SEND_RETRIES = 3;
 
 function sendConfigToWatch(cfg) {
   try {
-    var parts = require('./config_messages').configMessages(cfg);
+    var info = Pebble.getActiveWatchInfo ? Pebble.getActiveWatchInfo() : null;
+    var parts = require('./config_messages').configMessages(cfg, info && info.platform);
     var total = parts.length;
     console.log('Sending config in ' + total + ' message(s)');
 

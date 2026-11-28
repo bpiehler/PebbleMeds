@@ -62,6 +62,8 @@ static int jsmn_subtree_size(jsmntok_t *tokens, int i) {
 // Color / shape name → value
 // ---------------------------------------------------------------------------
 
+// Black and white screens draw no pill colors, so they skip them.
+#ifdef PBL_COLOR
 static GColor gcolor_from_name(const char *name) {
     if (strcmp(name, "GColorBlack") == 0)                    return GColorBlack;
     if (strcmp(name, "GColorDarkGray") == 0)                 return GColorDarkGray;
@@ -82,6 +84,7 @@ static GColor gcolor_from_name(const char *name) {
     if (strcmp(name, "GColorBrass") == 0)                    return GColorBrass;
     return GColorWhite;
 }
+#endif
 
 static PillShape shape_from_name(const char *name) {
     if (strcmp(name, "oval") == 0)   return SHAPE_OVAL;
@@ -95,7 +98,8 @@ static PillShape shape_from_name(const char *name) {
 // Parse one med object substring into a MedEntry
 // ---------------------------------------------------------------------------
 
-static void parse_med_object(const char *js, size_t len, MedEntry *med) {
+// Not inlined, so its tokens leave the stack before the config is applied.
+static __attribute__((noinline)) void parse_med_object(const char *js, size_t len, MedEntry *med) {
     jsmn_parser parser;
     jsmntok_t tokens[MED_TOKEN_COUNT];
     jsmn_init(&parser);
@@ -147,11 +151,13 @@ static void parse_med_object(const char *js, size_t len, MedEntry *med) {
             jsmn_str(js, val, buf, sizeof(buf));
             med->shape = shape_from_name(buf);
 
+#ifdef PBL_COLOR
         } else if (jsmn_eq(js, key, "color")) {
             char buf[48];
             jsmn_str(js, val, buf, sizeof(buf));
             med->color = gcolor_from_name(buf);
 
+#endif
         } else if (jsmn_eq(js, key, "vibePattern")) {
             char buf[8];
             jsmn_str(js, val, buf, sizeof(buf));
@@ -188,7 +194,7 @@ static void parse_med_object(const char *js, size_t len, MedEntry *med) {
 // Parse settings object substring
 // ---------------------------------------------------------------------------
 
-static void parse_settings_object(const char *js, size_t len) {
+static __attribute__((noinline)) void parse_settings_object(const char *js, size_t len) {
     jsmn_parser parser;
     jsmntok_t tokens[16];
     jsmn_init(&parser);
@@ -225,6 +231,11 @@ static void abort_config(void) {
     s_received_chunks = 0;
 }
 
+static void config_applied(void *ctx) {
+    dose_list_window_refresh();
+    notifications_schedule_wakeups();
+}
+
 static void receive_config_part(uint8_t index, uint8_t total, const char *json) {
     if (index == 0) {
         if (total == 0) return;
@@ -256,8 +267,8 @@ static void receive_config_part(uint8_t index, uint8_t total, const char *json) 
     s_received_chunks = 0;
 
     APP_LOG(APP_LOG_LEVEL_INFO, "Config applied: %d meds", med_list_count());
-    dose_list_window_refresh();
-    notifications_schedule_wakeups();
+    // From the event loop, with the stack this message callback holds free again.
+    app_timer_register(0, config_applied, NULL);
 }
 
 // ---------------------------------------------------------------------------
@@ -295,7 +306,12 @@ void appmessage_init(void) {
     app_message_register_inbox_received(inbox_received);
     app_message_register_inbox_dropped(inbox_dropped);
     app_message_register_outbox_failed(outbox_failed);
+#ifdef PBL_PLATFORM_APLITE
+    // The phone keeps each config message under 512 bytes, and actions are small.
+    app_message_open(512, 128);
+#else
     app_message_open(768, 256);
+#endif
 }
 
 void appmessage_deinit(void) {

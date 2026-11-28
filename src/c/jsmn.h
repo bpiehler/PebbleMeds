@@ -5,6 +5,7 @@
 // All functions are static so this header can be included in multiple .c files.
 #pragma once
 #include <stddef.h>
+#include <stdint.h>
 
 typedef enum {
     JSMN_UNDEFINED = 0,
@@ -20,11 +21,12 @@ typedef enum {
     JSMN_ERROR_PART  = -3,  // incomplete JSON
 } jsmnerr_t;
 
+// 16-bit fields keep a token at 8 bytes, since token arrays live on the small app stack.
 typedef struct {
-    jsmntype_t type;
-    int start;
-    int end;
-    int size;   // for OBJECT: number of key-value pairs; for ARRAY: elements; for STRING key: 1 (value is child)
+    uint8_t type;   // a jsmntype_t
+    int16_t start;
+    int16_t end;
+    int16_t size;   // for OBJECT: number of key-value pairs; for ARRAY: elements; for STRING key: 1 (value is child)
 } jsmntok_t;
 
 typedef struct {

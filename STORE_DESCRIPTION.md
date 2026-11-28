@@ -13,7 +13,7 @@ PebbleMeds delivers quiet, wrist-based medication reminders with simple one-butt
 
 ### Features
 
-- **Up to 16 medications** with flexible scheduling — fixed daily times (e.g. 8am and 10pm) or interval-based (e.g. every 8 or 12 hours)
+- **Up to 16 medications** (8 on the original Pebble and Pebble Steel) with flexible scheduling — fixed daily times (e.g. 8am and 10pm) or interval-based (e.g. every 8 or 12 hours)
 - **Multiple takers** — track medications for yourself, family members, or pets, all in one app
 - **Take, skip, or snooze** any reminder directly from your wrist — no phone required once configured
 - **Colorful pill icons** — choose from round, oval, oblong, drop, or shield shapes in your color of choice, so you can identify medications at a glance
