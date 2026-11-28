@@ -3,6 +3,7 @@
 #include "appmessage.h"
 #include "notifications.h"
 #include "dose_log.h"
+#include "skip_confirm.h"
 #include <pebble.h>
 
 // ---------------------------------------------------------------------------
@@ -258,7 +259,7 @@ static void taken_anim_stopped(Animation *anim, bool finished, void *ctx) {
     if (s_mode == DETAIL_MODE_BROWSE) {
         dose_list_window_refresh_after(s_med_index, s_dose_time);
     }
-    window_stack_pop(false);
+    window_stack_remove(s_window, false);
 }
 
 // Skip animation: pill slides off the top of the screen.
@@ -271,7 +272,7 @@ static void skip_anim_stopped(Animation *anim, bool finished, void *ctx) {
     if (s_mode == DETAIL_MODE_BROWSE) {
         dose_list_window_refresh_after(s_med_index, s_dose_time);
     }
-    window_stack_pop(false);
+    window_stack_remove(s_window, false);
 }
 
 // Snooze wobble: timer-driven horizontal shake, then pop.
@@ -280,7 +281,7 @@ static void wobble_step_cb(void *ctx) {
     if (s_wobble_step >= WOBBLE_STEPS) {
         layer_set_frame(s_canvas_layer, s_canvas_target_frame);
         notifications_schedule_snooze(s_med_index, s_dose_time);
-        window_stack_pop(true);
+        window_stack_remove(s_window, true);
         return;
     }
     GRect frame = s_canvas_target_frame;
@@ -341,7 +342,7 @@ static void up_click(ClickRecognizerRef rec, void *ctx) {
     s_wobble_timer = app_timer_register(0, wobble_step_cb, NULL);
 }
 
-static void down_click(ClickRecognizerRef rec, void *ctx) {
+static void do_skip(void) {
     s_action_taken = true;
     dose_log_record(s_med_index, DOSE_SKIPPED, (uint32_t)s_dose_time);
     appmessage_send_action(s_med_index, "skipped", (uint32_t)s_dose_time);
@@ -357,6 +358,12 @@ static void down_click(ClickRecognizerRef rec, void *ctx) {
     animation_set_curve(base, AnimationCurveEaseIn);
     animation_set_handlers(base, (AnimationHandlers){ .stopped = skip_anim_stopped }, NULL);
     animation_schedule(base);
+}
+
+// Skipping can't be undone, so ask first.
+static void down_click(ClickRecognizerRef rec, void *ctx) {
+    if (s_action_taken || s_wobble_timer) return;
+    skip_confirm_push(do_skip);
 }
 
 static void click_config_provider(void *ctx) {
