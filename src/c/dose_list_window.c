@@ -12,10 +12,14 @@
 // A dose that came due in the last day and was not marked stays as missed.
 #define MISSED_WINDOW_SECS (24 * 3600)
 
+// For this long after its time, an unmarked dose is due, not missed.
+#define DUE_SECS 3600
+
 typedef struct {
     uint8_t med_index;
     time_t  dose_time;
     bool    missed;
+    bool    due;  // past, unmarked, and not yet missed
 } DoseRow;
 
 static DoseRow  s_rows[MED_MAX];
@@ -42,16 +46,18 @@ static void build_rows(uint8_t skip_med_index, time_t skip_after) {
         }
         // One row per medication: a missed dose stands in for the next one.
         time_t last = med_list_last_dose_time(med, now - MISSED_WINDOW_SECS, now);
-        bool missed = last > 0 && dose_log_covers(i, (uint32_t)last)
-                      && !dose_log_is_marked(i, (uint32_t)last);
+        bool unmarked = last > 0 && dose_log_covers(i, (uint32_t)last)
+                        && !dose_log_is_marked(i, (uint32_t)last);
+        bool due = unmarked && now - last < DUE_SECS;
         s_rows[s_row_count++] = (DoseRow){
             .med_index = i,
-            .dose_time = missed ? last : med_list_next_dose_time(med, base),
-            .missed    = missed,
+            .dose_time = unmarked ? last : med_list_next_dose_time(med, base),
+            .missed    = unmarked && !due,
+            .due       = due,
         };
     }
 
-    // Insertion sort by dose_time, so missed doses come first
+    // Insertion sort by dose_time, so due and missed doses come first
     for (uint8_t i = 1; i < s_row_count; i++) {
         DoseRow key = s_rows[i];
         int j = (int)i - 1;
@@ -231,7 +237,7 @@ static void draw_row(GContext *ctx, const Layer *cell_layer, MenuIndex *index, v
     }
 
     char subtitle[64];
-    const char *missed = row->missed ? "Missed \xc2\xb7 " : "";
+    const char *missed = row->missed ? "Missed \xc2\xb7 " : row->due ? "Due \xc2\xb7 " : "";
     if (!settings->privacyMode && med->dose[0] != '\0') {
         snprintf(subtitle, sizeof(subtitle), "%s%s \xc2\xb7 %s", missed, med->taker, med->dose);
     } else {

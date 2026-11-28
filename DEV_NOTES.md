@@ -85,6 +85,8 @@ The dose list shows each med's latest dose from the last 24 hours as
 dose comes due. The missed row takes the place of that med's next dose,
 so each med has one row. Missed doses sort first, since they are the
 oldest. A reminder or snooze for a dose that is already marked is dropped.
+For the first hour after its time, such a dose reads "Due", in black, since
+its reminder may still be on screen or snoozed.
 
 - The log saves the time it reaches back to (`since`). It starts as the
   time the log was made, so a new install or an upgrade shows no missed
