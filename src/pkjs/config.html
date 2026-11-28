@@ -558,6 +558,26 @@
         <input type="text" id="f-dose" placeholder="e.g. 1000mg, 2 capsules, 5ml" maxlength="24">
       </div>
 
+      <!-- Supply -->
+      <div class="field">
+        <label>Supply <span style="font-weight:normal;color:#888;">(optional)</span></label>
+        <div class="interval-row">
+          <div class="field">
+            <label for="f-supply" style="font-weight:normal;">Left</label>
+            <input type="text" inputmode="numeric" pattern="[0-9]*" id="f-supply" placeholder="e.g. 30">
+          </div>
+          <div class="field">
+            <label for="f-per-dose" style="font-weight:normal;">Per dose</label>
+            <input type="text" inputmode="numeric" pattern="[0-9]*" id="f-per-dose" placeholder="1">
+          </div>
+          <div class="field">
+            <label for="f-refill-at" style="font-weight:normal;">Refill at</label>
+            <input type="text" inputmode="numeric" pattern="[0-9]*" id="f-refill-at" placeholder="e.g. 7">
+          </div>
+        </div>
+        <div class="field-hint">Counts down each time you mark a dose Taken. The watch tells you when it is time to refill.</div>
+      </div>
+
       <!-- Schedule Type -->
       <div class="field">
         <label>Schedule Type</label>
@@ -834,6 +854,31 @@ function setWeekMask(mask) {
   });
 }
 
+// ---------------------------------------------------------------------------
+// Supply: pills left, taken per dose, and the count to refill at
+// ---------------------------------------------------------------------------
+function setSupplyFields(med) {
+  var counts = typeof med.supply === "number";
+  document.getElementById("f-supply").value    = counts ? String(med.supply) : "";
+  document.getElementById("f-per-dose").value  = counts && med.perDose > 1 ? String(med.perDose) : "";
+  document.getElementById("f-refill-at").value = counts && med.refillAt > 0 ? String(med.refillAt) : "";
+}
+
+// Adds the supply fields to med; returns an error message, or "".
+function readSupplyFields(med) {
+  var left = document.getElementById("f-supply").value.trim();
+  if (!left) return "";
+  var per = document.getElementById("f-per-dose").value.trim();
+  var at  = document.getElementById("f-refill-at").value.trim();
+  if (!/^\d+$/.test(left) || (per && !/^\d+$/.test(per)) || (at && !/^\d+$/.test(at))) {
+    return "Please enter whole numbers for the supply.";
+  }
+  med.supply = parseInt(left, 10);
+  if (per && parseInt(per, 10) > 1) med.perDose = parseInt(per, 10);
+  if (at && parseInt(at, 10) > 0) med.refillAt = parseInt(at, 10);
+  return "";
+}
+
 function renderMedList() {
   var list = document.getElementById("med-list");
   var countEl = document.getElementById("med-count");
@@ -887,6 +932,7 @@ function buildMedItem(med, index) {
   sub.className = "med-item-sub";
   var subParts = [med.taker];
   if (med.dose) subParts.push(med.dose);
+  if (typeof med.supply === "number") subParts.push(med.supply + " left");
   if (med.scheduleType === "fixed") {
     subParts.push(med.times.map(function (t) {
       return pad(t.h) + ":" + pad(t.m);
@@ -994,6 +1040,7 @@ function openModal(index) {
     populateTakerSelect("Self");
     document.getElementById("f-name").value = "";
     document.getElementById("f-dose").value = "";
+    setSupplyFields({});
     document.getElementById("sched-fixed").checked = true;
     setIntervalHours(8);
     document.getElementById("f-start-time").value = "08:00";
@@ -1008,6 +1055,7 @@ function openModal(index) {
     populateTakerSelect(med.taker);
     document.getElementById("f-name").value = med.name;
     document.getElementById("f-dose").value = med.dose || "";
+    setSupplyFields(med);
 
     if (med.scheduleType === "interval") {
       document.getElementById("sched-interval").checked = true;
@@ -1205,6 +1253,9 @@ function saveMed() {
     med.weekMask     = weekMaskState;
     med.times        = [{ h: parseInt(timeParts[0], 10), m: parseInt(timeParts[1], 10) }];
   }
+
+  var supplyErr = readSupplyFields(med);
+  if (supplyErr) { alert(supplyErr); return; }
 
   if (editingIndex === -1) {
     meds.push(med);
