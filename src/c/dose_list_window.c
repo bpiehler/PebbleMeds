@@ -174,6 +174,13 @@ static void draw_pill_mini(GContext *ctx, GRect bounds, PillShape shape, GColor 
     }
 }
 
+// The original Pebble has no room for the column layout's code.
+#ifdef PBL_PLATFORM_APLITE
+#define SUBTITLE_COLUMNS 0
+#else
+#define SUBTITLE_COLUMNS 1
+#endif
+
 // Subtitle columns, as x offsets into the text area, so the dots and the
 // colons of the clock times line up from row to row.
 static int16_t s_clock_dot_x, s_colon_x, s_taker_dot_x, s_dot_w, s_gap;
@@ -263,7 +270,7 @@ static void draw_sub(GContext *ctx, const char *text, GFont font, GRect box, int
 static void draw_subtitle(GContext *ctx, const DoseRow *row, const MedEntry *med,
                           GFont font, GRect box) {
     int w = box.size.w;
-    if (!s_show_clock || !row_has_clock(row->dose_time)) {
+    if (!SUBTITLE_COLUMNS || !s_show_clock || !row_has_clock(row->dose_time)) {
         char subtitle[SUBTITLE_LEN];
         format_subtitle(row->dose_time, med, subtitle, sizeof(subtitle));
         draw_sub(ctx, subtitle, font, box, 0, w);
@@ -311,7 +318,7 @@ static void draw_row(GContext *ctx, const Layer *cell_layer, MenuIndex *index, v
     const char *title = settings->privacyMode ? "Medication" : med->name;
     GFont sub_font = fonts_get_system_font(FONT_KEY_GOTHIC_14);
     GRect sub_box = GRect(text_x, 22, text_w, 16);
-    if (!s_clock_checked) layout_subtitles(sub_font, subtitle_fit_w(sub_box, bounds.size.h));
+    if (SUBTITLE_COLUMNS && !s_clock_checked) layout_subtitles(sub_font, subtitle_fit_w(sub_box, bounds.size.h));
 
     graphics_context_set_text_color(ctx, highlighted ? GColorWhite : GColorBlack);
     graphics_draw_text(ctx, title, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
