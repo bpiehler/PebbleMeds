@@ -38,11 +38,34 @@ static bool jsmn_eq(const char *js, jsmntok_t *tok, const char *s) {
         && strncmp(js + tok->start, s, (size_t)(tok->end - tok->start)) == 0;
 }
 
+// Copies a JSON string token into buf, decoding escapes such as \" and \\.
 static void jsmn_str(const char *js, jsmntok_t *tok, char *buf, size_t buflen) {
-    size_t len = (size_t)(tok->end - tok->start);
-    if (len >= buflen) len = buflen - 1;
-    strncpy(buf, js + tok->start, len);
-    buf[len] = '\0';
+    size_t n = 0;
+    for (int i = tok->start; i < tok->end && n + 1 < buflen; i++) {
+        char c = js[i];
+        if (c == '\\' && i + 1 < tok->end) {
+            c = js[++i];
+            if (c == 'n' || c == 't' || c == 'r' || c == 'b' || c == 'f') {
+                c = ' ';
+            } else if (c == 'u') {
+                // Only control characters arrive as \uXXXX, since JSON.stringify keeps the rest.
+                i += 4;
+                c = ' ';
+            }
+        }
+        buf[n++] = c;
+    }
+    // Drops a UTF-8 character cut short by the end of buf.
+    if (n + 1 >= buflen) {
+        size_t k = n;
+        while (k > 0 && ((uint8_t)buf[k - 1] & 0xC0) == 0x80) k--;
+        if (k > 0 && ((uint8_t)buf[k - 1] & 0x80)) {
+            uint8_t lead = (uint8_t)buf[k - 1];
+            size_t need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : 2;
+            if (n - (k - 1) < need) n = k - 1;
+        }
+    }
+    buf[n] = '\0';
 }
 
 static int jsmn_toi(const char *js, jsmntok_t *tok) {
