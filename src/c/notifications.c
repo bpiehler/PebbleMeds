@@ -239,11 +239,14 @@ static uint8_t take_due_snoozes(time_t by, uint8_t *meds, time_t *doses, uint8_t
     return n;
 }
 
-// Shows the first due dose and queues the rest behind it.
+// Shows the first due dose and queues the rest behind it, or adds them all
+// to the reminder already on screen.
 static void show_due(const uint8_t *meds, const time_t *doses, uint8_t n) {
     notifications_alert(meds[0]);
-    detail_window_push(meds[0], doses[0], DETAIL_MODE_ALERT);
-    for (uint8_t i = 1; i < n; i++) detail_window_queue(meds[i], doses[i]);
+    if (!detail_window_take_due(meds[0], doses[0])) {
+        detail_window_push(meds[0], doses[0], DETAIL_MODE_ALERT);
+    }
+    for (uint8_t i = 1; i < n; i++) detail_window_take_due(meds[i], doses[i]);
 }
 
 // ---------------------------------------------------------------------------
@@ -290,7 +293,7 @@ void notifications_handle_wakeup(WakeupId id, int32_t cookie) {
 
     if (due_count > 0) {
         show_due(due_meds, due_times, due_count);
-    } else if (cookie != WAKEUP_COOKIE_SNOOZE) {
+    } else if (cookie != WAKEUP_COOKIE_SNOOZE && !window_stack_get_top_window()) {
         APP_LOG(APP_LOG_LEVEL_WARNING, "Wakeup fired but no doses found in window");
         dose_list_window_push();
     }

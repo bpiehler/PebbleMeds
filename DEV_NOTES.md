@@ -26,6 +26,11 @@
 - A wakeup shows every dose due then, one after another in the same
   reminder window (`detail_window_queue()`). Closing the reminder without an
   answer snoozes the doses still waiting too.
+- A wakeup that fires while the app is open goes to the same handler
+  (`wakeup_service_subscribe()`). Its doses join the reminder on screen
+  (`detail_window_take_due()`), or a new reminder opens over the list. A
+  dose opened from the list closes first, since only one detail window can
+  exist.
 
 ### Persist Key Layout
 
@@ -83,6 +88,8 @@ Before the heartbeat fix, wakeup chain breaks (app crash, watch reboot) were per
 - Max 8 simultaneous wakeups (hard limit)
 - `wakeup_schedule()` returns `E_RANGE` for times < 60 seconds from now
 - Wakeups may be cleared on watch reboot or app reinstall
+- A wakeup while the app is open does not relaunch it. It is lost unless the
+  app subscribes with `wakeup_service_subscribe()`
 - There is NO "background app" concept in SDK 3/4 — the Wakeup API IS the background mechanism
 
 ### Timeline Pin Management

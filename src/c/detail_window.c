@@ -554,6 +554,8 @@ static void window_unload(Window *window) {
     }
     if (s_next_count) notifications_schedule_snoozes(s_next_med, s_next_dose, s_next_count);
     s_next_count = 0;
+    // A reminder can open over the list, which then shows the answers.
+    if (s_mode == DETAIL_MODE_ALERT) dose_list_window_refresh();
 
 #ifdef PBL_RECT
     if (s_icon_taken)  { gbitmap_destroy(s_icon_taken);  s_icon_taken  = NULL; }
@@ -608,4 +610,19 @@ void detail_window_queue(uint8_t med_index, time_t dose_time) {
     s_next_med[s_next_count]  = med_index;
     s_next_dose[s_next_count] = dose_time;
     s_next_count++;
+}
+
+bool detail_window_take_due(uint8_t med_index, time_t dose_time) {
+    if (!s_window) return false;
+    if (s_mode != DETAIL_MODE_ALERT) {
+        // A dose opened from the list gives way to the reminder.
+        window_stack_remove(s_window, false);
+        return false;
+    }
+    if (med_index == s_med_index && dose_time == s_dose_time) return true;
+    for (uint8_t i = 0; i < s_next_count; i++) {
+        if (s_next_med[i] == med_index && s_next_dose[i] == dose_time) return true;
+    }
+    detail_window_queue(med_index, dose_time);
+    return true;
 }
