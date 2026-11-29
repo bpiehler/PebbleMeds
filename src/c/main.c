@@ -10,7 +10,7 @@
 // ---------------------------------------------------------------------------
 
 static void handle_wakeup_launch(WakeupId id, int32_t cookie) {
-  // Called when app is launched by a wakeup event.
+  // Called when a wakeup launches the app, or fires while it is open.
   // notifications.c will check which doses are due and fire alerts.
   notifications_handle_wakeup(id, cookie);
 }
@@ -32,6 +32,9 @@ static void init(void) {
 
   // Open AppMessage channel so we can receive config updates from the phone.
   appmessage_init();
+
+  // Wakeups that come while the app is open use the same handler.
+  wakeup_service_subscribe(handle_wakeup_launch);
 
   // Determine why the app launched and respond appropriately.
   AppLaunchReason reason = launch_reason();
