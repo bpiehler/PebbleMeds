@@ -15,7 +15,6 @@ console.log('PebbleMeds JS starting');
 // Constants and Globals
 // ---------------------------------------------------------------------------
 var CONFIG_URL = 'https://bpiehler.github.io/PebbleMeds/src/pkjs/config.html';
-var CHUNK_SIZE = 200;
 
 var KEY_CONFIG_JSON  = 10000;
 var KEY_CHUNK_INDEX  = 10001;
@@ -93,34 +92,36 @@ function getConfigUrl() {
   return CONFIG_URL;
 }
 
+// Tries a failed config message this many more times.
+var SEND_RETRIES = 3;
+
 function sendConfigToWatch(cfg) {
   try {
-    var json = JSON.stringify(cfg);
-    var chunks = [];
-    for (var i = 0; i < json.length; i += CHUNK_SIZE) {
-      chunks.push(json.slice(i, i + CHUNK_SIZE));
-    }
+    var info = Pebble.getActiveWatchInfo ? Pebble.getActiveWatchInfo() : null;
+    var parts = require('./config_messages').configMessages(cfg, info && info.platform);
+    var total = parts.length;
+    console.log('Sending config in ' + total + ' message(s)');
 
-    var total = chunks.length;
-    console.log('Sending config in ' + total + ' chunk(s), total ' + json.length + ' bytes');
-
-    var sendChunk = function(idx) {
+    var sendPart = function (idx, tries) {
       if (idx >= total) {
         console.log('Config send complete');
         return;
       }
       var msg = {};
-      msg[KEY_CONFIG_JSON] = chunks[idx];
+      msg[KEY_CONFIG_JSON] = parts[idx];
       msg[KEY_CHUNK_INDEX] = idx;
       msg[KEY_CHUNK_TOTAL] = total;
       Pebble.sendAppMessage(
         msg,
-        function () { sendChunk(idx + 1); },
-        function (err) { console.log('Chunk ' + idx + ' failed: ' + JSON.stringify(err)); }
+        function () { sendPart(idx + 1, 0); },
+        function (err) {
+          console.log('Config part ' + idx + ' failed: ' + JSON.stringify(err));
+          if (tries < SEND_RETRIES) sendPart(idx, tries + 1);
+        }
       );
     };
 
-    sendChunk(0);
+    sendPart(0, 0);
   } catch (e) {
     console.log('sendConfigToWatch failed: ' + e.message);
   }

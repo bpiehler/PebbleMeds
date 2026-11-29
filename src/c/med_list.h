@@ -2,7 +2,12 @@
 #include <pebble.h>
 #include <stdbool.h>
 
+// Aplite has room for 8 meds.
+#ifdef PBL_PLATFORM_APLITE
+#define MED_MAX 8
+#else
 #define MED_MAX 16
+#endif
 
 typedef enum {
     SCHEDULE_FIXED    = 0,
@@ -58,6 +63,8 @@ typedef struct {
 
 void         med_list_init(void);
 void         med_list_deinit(void);
+// Writes the meds and settings to persistent storage.
+void         med_list_save(void);
 uint8_t      med_list_count(void);
 MedEntry    *med_list_get(uint8_t index);
 void         med_list_set_count(uint8_t count);

@@ -155,7 +155,7 @@ Defined in `package.json` → auto-generated into C header.
 | `KEY_DOSE_TS` | 5 | Watch→Phone | Timestamp of dose |
 | `KEY_REQUEST_SYNC` | 6 | Watch→Phone | Watch requesting config refresh |
 
-**Chunking:** JSON is split into 200-byte chunks; reassembled on watch before parsing.
+**Chunking:** one message per med, then one with the settings; the watch parses each as it arrives.
 
 ---
 

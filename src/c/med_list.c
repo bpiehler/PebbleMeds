@@ -83,6 +83,10 @@ void med_list_init(void) {
 }
 
 void med_list_deinit(void) {
+    med_list_save();
+}
+
+void med_list_save(void) {
     persist_write_int(PERSIST_KEY_MED_COUNT, s_count);
     for (uint8_t i = 0; i < s_count; i++) {
         persist_write_data(PERSIST_KEY_MED_BASE + i, &s_meds[i], sizeof(MedEntry));
