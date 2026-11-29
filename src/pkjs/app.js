@@ -172,6 +172,11 @@ Pebble.addEventListener('webviewclosed', function (e) {
     return;
   }
 
+  if (cfg && require('./config_guard').wouldWipeWatch(loadConfig(), cfg)) {
+    console.log('No meds on the phone or in the page; the watch keeps its meds');
+    return;
+  }
+
   if (cfg) {
     saveConfig(cfg);
     sendConfigToWatch(cfg);

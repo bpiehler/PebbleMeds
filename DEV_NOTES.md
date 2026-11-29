@@ -87,6 +87,15 @@ First-time upgrade: old index-based pins (`pebble-meds-{index}-{ts}`) from befor
 
 JSON config is ~3KB; max AppMessage inbox size is 768 bytes. Config is split into chunks of ~200 bytes each, reassembled on watch. Buffer is 3300 bytes.
 
+### Empty Configs
+
+After a reinstall, on a new phone, or with its data cleared, the phone has no
+saved config, so the config page opens with no meds. The watch still has
+them. If that empty list were saved, the watch would delete every med and the
+phone every pin. So `webviewclosed` drops a config with no meds when the
+phone has no saved meds either (`config_guard.js`). Removing the last med
+still works, since the phone then has saved meds.
+
 ### Timeline Pin Cleanup API
 
 The Rebble app (v1.0.6.8+) exposes `Pebble.deleteTimelinePin(id)` in addition to `insertTimelinePin`. This is a local API — remote timeline pins (`getAccountToken`/`getWatchToken`) are not supported. The `deleteTimelinePin` call is synchronous/fire-and-forget (no success/failure callbacks).
