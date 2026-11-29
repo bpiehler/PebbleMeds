@@ -2,6 +2,7 @@
 #include "med_list.h"
 #include "dose_list_window.h"
 #include "notifications.h"
+#include "dose_log.h"
 #include "jsmn.h"
 #include <pebble.h>
 #include <string.h>
@@ -274,8 +275,21 @@ static const char *find_root_value(const char *json, const char *key) {
 // Main JSON processing — called once all chunks have been assembled
 // ---------------------------------------------------------------------------
 
+// True if the med is the same one with the same doses, so its marks still apply.
+static bool same_doses(const MedEntry *a, const MedEntry *b) {
+    if (strcmp(a->name, b->name) != 0 || strcmp(a->taker, b->taker) != 0) return false;
+    if (a->scheduleType != b->scheduleType || a->weekMask != b->weekMask) return false;
+    if (a->scheduleType == SCHEDULE_INTERVAL) {
+        return a->intervalHours == b->intervalHours && a->startHour == b->startHour &&
+               a->startMinute == b->startMinute;
+    }
+    return a->timeCount == b->timeCount &&
+           memcmp(a->times, b->times, a->timeCount * sizeof(TimeEntry)) == 0;
+}
+
 static void process_config_json(const char *json) {
     uint8_t new_count = 0;
+    uint8_t old_count = med_list_count();
 
     // ---- Parse meds array ----
     const char *meds_val = find_root_value(json, "meds");
@@ -294,6 +308,8 @@ static void process_config_json(const char *json) {
                 memset(&entry, 0, sizeof(entry));
                 entry.color = GColorWhite;
                 parse_med_object(p, (size_t)(obj_end - p + 1), &entry);
+                MedEntry *old = new_count < old_count ? med_list_get(new_count) : NULL;
+                if (!old || !same_doses(old, &entry)) dose_log_restart_med(new_count);
                 med_list_set(new_count, &entry);
                 new_count++;
                 p = obj_end + 1;
