@@ -17,6 +17,7 @@
 #define KEY_ACTION       MESSAGE_KEY_Action
 #define KEY_MED_INDEX    MESSAGE_KEY_MedIndex
 #define KEY_DOSE_TS      MESSAGE_KEY_DoseTs
+#define KEY_TAKEN_TS     MESSAGE_KEY_TakenTs
 #define KEY_REQUEST_SYNC MESSAGE_KEY_RequestSync
 
 // Chunked JSON reassembly. 16 meds * ~200 bytes each + overhead.
@@ -27,6 +28,34 @@
 static char    s_json_buf[JSON_BUF_SIZE];
 static uint8_t s_expected_chunks = 0;
 static uint8_t s_received_chunks = 0;
+
+// Actions wait in storage until the phone confirms them.
+#define PERSIST_KEY_UNSENT     25
+#define PERSIST_KEY_OLD_UNSENT 23
+#define UNSENT_MAX             16
+
+typedef struct __attribute__((packed)) {
+    uint32_t dose_ts;
+    uint8_t  med_index;
+    uint8_t  action;    // index into ACTION_NAMES
+    uint32_t taken_ts;  // when a Taken was pressed, or 0
+} Unsent;
+
+// Unsent as saved under key 23, before it had taken_ts.
+typedef struct __attribute__((packed)) {
+    uint32_t dose_ts;
+    uint8_t  med_index;
+    uint8_t  action;
+} OldUnsent;
+
+static const char *const ACTION_NAMES[] = {"taken", "skipped", "snooze"};
+#define ACTION_COUNT (sizeof(ACTION_NAMES) / sizeof(ACTION_NAMES[0]))
+
+static bool s_sending;      // an action is in the outbox
+static bool s_sync_wanted;  // config was set aside while actions were unsent
+static uint8_t s_retries;   // resends after a failed action, while config waits
+#define SEND_RETRY_MAX 2
+#define SEND_RETRY_MS  3000
 
 // ---------------------------------------------------------------------------
 // jsmn helpers
@@ -320,6 +349,62 @@ static void process_config_json(const char *json) {
 }
 
 // ---------------------------------------------------------------------------
+// Unsent actions
+// ---------------------------------------------------------------------------
+
+static uint8_t unsent_read(Unsent *out) {
+    int size = persist_get_size(PERSIST_KEY_UNSENT);
+    if (size <= 0) return 0;
+    persist_read_data(PERSIST_KEY_UNSENT, out, UNSENT_MAX * sizeof(Unsent));
+    return (uint8_t)(size / (int)sizeof(Unsent));
+}
+
+static void unsent_write(const Unsent *list, uint8_t count) {
+    if (count > 0) {
+        persist_write_data(PERSIST_KEY_UNSENT, list, count * sizeof(Unsent));
+    } else {
+        persist_delete(PERSIST_KEY_UNSENT);
+    }
+}
+
+// Moves actions saved under key 23 to key 25, with no taken time.
+static void unsent_migrate(void) {
+    int size = persist_get_size(PERSIST_KEY_OLD_UNSENT);
+    if (size <= 0) return;
+    OldUnsent old[UNSENT_MAX];
+    persist_read_data(PERSIST_KEY_OLD_UNSENT, old, sizeof(old));
+    uint8_t count = (uint8_t)(size / (int)sizeof(OldUnsent));
+    if (count > UNSENT_MAX) count = UNSENT_MAX;
+    Unsent list[UNSENT_MAX];
+    for (uint8_t i = 0; i < count; i++) {
+        list[i] = (Unsent){ .dose_ts = old[i].dose_ts, .med_index = old[i].med_index, .action = old[i].action };
+    }
+    if (!persist_exists(PERSIST_KEY_UNSENT)) unsent_write(list, count);
+    persist_delete(PERSIST_KEY_OLD_UNSENT);
+}
+
+// Sends the oldest unsent action, or asks again for config that was set aside.
+static void send_next(void) {
+    if (s_sending) return;
+    Unsent list[UNSENT_MAX];
+    uint8_t count = unsent_read(list);
+    if (count == 0) {
+        if (s_sync_wanted) {
+            s_sync_wanted = false;
+            appmessage_request_sync();
+        }
+        return;
+    }
+    DictionaryIterator *iter;
+    if (app_message_outbox_begin(&iter) != APP_MSG_OK) return;
+    dict_write_cstring(iter, KEY_ACTION,    ACTION_NAMES[list[0].action]);
+    dict_write_uint8(iter,   KEY_MED_INDEX, list[0].med_index);
+    dict_write_uint32(iter,  KEY_DOSE_TS,   list[0].dose_ts);
+    if (list[0].taken_ts) dict_write_uint32(iter, KEY_TAKEN_TS, list[0].taken_ts);
+    s_sending = (app_message_outbox_send() == APP_MSG_OK);
+}
+
+// ---------------------------------------------------------------------------
 // AppMessage inbox
 // ---------------------------------------------------------------------------
 
@@ -337,6 +422,11 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
             s_json_buf[0]     = '\0';
             s_expected_chunks = total;
             s_received_chunks = 0;
+        } else if (index != s_received_chunks || s_expected_chunks == 0) {
+            // A chunk out of order, as when two sends overlap; drop the whole config.
+            APP_LOG(APP_LOG_LEVEL_WARNING, "Config chunk %d out of order", index);
+            s_expected_chunks = 0;
+            return;
         }
 
         size_t cur_len   = strlen(s_json_buf);
@@ -349,7 +439,14 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
         }
 
         if (s_received_chunks == s_expected_chunks) {
-            process_config_json(s_json_buf);
+            if (persist_exists(PERSIST_KEY_UNSENT)) {
+                // The phone has not seen these actions yet. Send them, then ask again.
+                s_sync_wanted = true;
+            } else {
+                s_sync_wanted = false;
+                process_config_json(s_json_buf);
+            }
+            send_next();
         }
     }
 
@@ -363,8 +460,37 @@ static void inbox_dropped(AppMessageResult reason, void *context) {
     APP_LOG(APP_LOG_LEVEL_WARNING, "AppMessage dropped: %d", (int)reason);
 }
 
+static void outbox_sent(DictionaryIterator *iter, void *context) {
+    if (dict_find(iter, KEY_ACTION)) {
+        s_sending = false;
+        s_retries = 0;
+        Unsent list[UNSENT_MAX];
+        uint8_t count = unsent_read(list);
+        if (count > 0) {
+            memmove(list, list + 1, (count - 1) * sizeof(Unsent));
+            unsent_write(list, count - 1);
+        }
+    }
+    send_next();  // also sends an action that was busy behind another message
+}
+
+static void retry_cb(void *ctx) {
+    send_next();
+}
+
+// A failed action stays saved for the next send.
 static void outbox_failed(DictionaryIterator *iter, AppMessageResult reason, void *context) {
     APP_LOG(APP_LOG_LEVEL_ERROR, "AppMessage send failed: %d", (int)reason);
+    if (dict_find(iter, KEY_ACTION)) {
+        s_sending = false;
+        // Config waits for these actions, so try again a little later.
+        if (s_sync_wanted && s_retries < SEND_RETRY_MAX) {
+            s_retries++;
+            app_timer_register(SEND_RETRY_MS, retry_cb, NULL);
+        }
+    } else if (dict_find(iter, KEY_REQUEST_SYNC)) {
+        s_sync_wanted = true;  // ask again after the next action
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -374,8 +500,11 @@ static void outbox_failed(DictionaryIterator *iter, AppMessageResult reason, voi
 void appmessage_init(void) {
     app_message_register_inbox_received(inbox_received);
     app_message_register_inbox_dropped(inbox_dropped);
+    app_message_register_outbox_sent(outbox_sent);
     app_message_register_outbox_failed(outbox_failed);
     app_message_open(768, 256);
+    unsent_migrate();
+    send_next();
 }
 
 void appmessage_deinit(void) {
@@ -383,12 +512,23 @@ void appmessage_deinit(void) {
 }
 
 void appmessage_send_action(uint8_t med_index, const char *action, uint32_t dose_ts) {
-    DictionaryIterator *iter;
-    if (app_message_outbox_begin(&iter) != APP_MSG_OK) return;
-    dict_write_cstring(iter, KEY_ACTION,    action);
-    dict_write_uint8(iter,   KEY_MED_INDEX, med_index);
-    dict_write_uint32(iter,  KEY_DOSE_TS,   dose_ts);
-    app_message_outbox_send();
+    uint8_t code = 0;
+    while (code < ACTION_COUNT && strcmp(ACTION_NAMES[code], action) != 0) code++;
+    if (code == ACTION_COUNT) return;
+
+    Unsent list[UNSENT_MAX];
+    uint8_t count = unsent_read(list);
+    if (count == UNSENT_MAX) {
+        // Full: drop the oldest. Never the one in the outbox, which goes first.
+        uint8_t drop = s_sending ? 1 : 0;
+        memmove(list + drop, list + drop + 1, (count - drop - 1) * sizeof(Unsent));
+        count--;
+    }
+    // The phone counts an interval med's next dose from this time, as the watch does.
+    uint32_t taken_ts = (strcmp(action, "taken") == 0) ? (uint32_t)time(NULL) : 0;
+    list[count++] = (Unsent){ .dose_ts = dose_ts, .med_index = med_index, .action = code, .taken_ts = taken_ts };
+    unsent_write(list, count);
+    send_next();
 }
 
 void appmessage_request_sync(void) {
