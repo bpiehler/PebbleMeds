@@ -26,7 +26,7 @@
 |-----|------|-------|---------|
 | 0 | uint8 | med_list.c | Med count |
 | 1-16 | MedEntry | med_list.c | One per med (max 16) |
-| 17 | AppSettings | med_list.c | snoozeMins, privacyMode |
+| 17 | AppSettings | med_list.c | snoozeMins, privacyMode, earlyLimitMins |
 | 18 | int32 | notifications.c | Pending snooze timestamp (0 = none) |
 | 19 | DoseLogStore | dose_log.c | 30-entry ring buffer |
 | 20 | uint8 | notifications.c | Snoozed med index |
@@ -61,6 +61,10 @@ The `MedEntry` struct is stored as raw binary blobs via `persist_write_data`/`pe
 The configuration page (`src/pkjs/config.html`) is served from GitHub Pages and is updated immediately on push. Users may not upgrade their watch app for hours or days. **The config page JSON output must remain parseable by the previous watch app version.**
 
 - New JSON keys (`weekMask`, new `scheduleType` values) are safe — the watch C parser silently ignores unknown keys and falls back to defaults for missing values
+- The `settings` object is parsed with a fixed token count (16 before 1.0.6,
+  32 after). Each key uses 2 tokens and each `knownTakers` name uses 1. A
+  parse that runs out drops every setting, so send a new settings key only
+  when it is not the default.
 - Changing/removing existing keys or their value formats would break old watch apps
 - Test: the JSON produced by the new config page must parse without error on the prior version's `parse_med_object`
 
