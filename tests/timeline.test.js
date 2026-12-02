@@ -343,6 +343,22 @@ describe('pushTimelinePins answered doses', function () {
     expect(pins[0].layout.subtitle).toBe('Taken');
   });
 
+  test('keeps the pins of the last day, answered or not', function () {
+    storedItems = {};
+    var spy = jest.spyOn(Date, 'now').mockReturnValue((FIXED_TS + 3 * 3600) * 1000);
+    schedule.getNextDoseTimes.mockClear();
+    schedule.getNextDoseTimes.mockReturnValue([FIXED_TS, FIXED_TS + 86400]);
+    Pebble.insertTimelinePin.mockClear();
+    pushTimelinePins({ meds: [{ medId: MED_A_ID, name: 'A', taker: 'Self' }], settings: {} });
+    spy.mockRestore();
+    var from = schedule.getNextDoseTimes.mock.calls[0][1];
+    expect(from).toBe(FIXED_TS + 3 * 3600 - 24 * 3600);
+    var pins = Pebble.insertTimelinePin.mock.calls.map(function (c) { return JSON.parse(c[0]); });
+    expect(pins).toHaveLength(2);
+    expect(pins[0].time).toBe(new Date(FIXED_TS * 1000).toISOString());
+    expect(pins[0].layout.subtitle).toBeUndefined();
+  });
+
   function earlyTakenPins(nextTimes) {
     storedItems = {
       pebble_meds_log: JSON.stringify([{ medIndex: 0, ts: FIXED_TS, status: 'taken' }]),

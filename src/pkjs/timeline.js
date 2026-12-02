@@ -1,8 +1,7 @@
 // PebbleMeds — Timeline pin management
 //
-// Builds and inserts Timeline pins for the next 48 hours, and for doses
-// answered in the last day, using the Rebble app's local
-// Pebble.insertTimelinePin() API (added v1.0.6.8).
+// Builds and inserts Timeline pins for the last day and the next 48 hours,
+// using the Rebble app's local Pebble.insertTimelinePin() API (added v1.0.6.8).
 // Remote timeline pins are not yet supported on this platform; getAccountToken
 // and getWatchToken are not implemented.
 //
@@ -30,6 +29,7 @@ function pushTimelinePins(cfg) {
   }
 
   var now         = Math.floor(Date.now() / 1000);
+  var since       = now - 24 * 3600;
   var horizon     = now + 48 * 3600;
   var privacyMode = cfg.settings && cfg.settings.privacyMode;
 
@@ -54,14 +54,14 @@ function pushTimelinePins(cfg) {
   var marks       = getMarks();
 
   cfg.meds.forEach(function (med, index) {
-    // Doses answered in the last day keep their pin, which shows the answer.
+    // Doses of the last day keep their pin, answered or not, and an answered one shows it.
     var seen = {};
     var doseTimes = Object.keys(marks).map(function (key) {
       var parts = key.split(':');
       return Number(parts[0]) === index ? Number(parts[1]) : 0;
     }).filter(function (ts) {
-      return ts >= now - 24 * 3600;
-    }).concat(schedule.getNextDoseTimes(med, now, horizon)).filter(function (ts) {
+      return ts >= since;
+    }).concat(schedule.getNextDoseTimes(med, since, horizon)).filter(function (ts) {
       if (seen[ts]) return false;
       seen[ts] = true;
       return true;
