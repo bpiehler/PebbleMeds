@@ -242,11 +242,11 @@ void notifications_handle_timeline_action(uint32_t launch_code) {
     time_t real = med_list_next_dose_time(med, dose_ts - 1);
     if (real >= dose_ts && real < dose_ts + 60) dose_ts = real;
 
-    // A dose already answered in that minute just opens the list.
+    // A dose already answered in that minute just opens the list at its med.
     for (int i = (int)dose_log_count() - 1; i >= 0; i--) {
         DoseLogEntry e = dose_log_get((uint8_t)i);
         if (e.med_index == med_index && e.ts / 60 == (uint32_t)dose_ts / 60 && e.action != DOSE_SNOOZED) {
-            dose_list_window_push();
+            dose_list_window_push_med(med_index);
             return;
         }
     }

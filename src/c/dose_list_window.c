@@ -337,13 +337,21 @@ void dose_list_window_push(void) {
     window_stack_push(s_window, true);
 }
 
-void dose_list_window_push_menu(uint8_t med_index, time_t dose_time) {
-    dose_list_window_push();
-    for (uint8_t i = 0; i < s_row_count; i++) {
+static void select_med_row(uint8_t med_index) {
+    for (uint8_t i = 0; s_menu_layer && i < s_row_count; i++) {
         if (s_rows[i].med_index != med_index) continue;
         menu_layer_set_selected_index(s_menu_layer, (MenuIndex){0, i}, MenuRowAlignCenter, false);
-        break;
+        return;
     }
+}
+
+void dose_list_window_push_med(uint8_t med_index) {
+    dose_list_window_push();
+    select_med_row(med_index);
+}
+
+void dose_list_window_push_menu(uint8_t med_index, time_t dose_time) {
+    dose_list_window_push_med(med_index);
     s_menu_row = (DoseRow){ .med_index = med_index, .dose_time = dose_time };
     open_row_menu();
 }
