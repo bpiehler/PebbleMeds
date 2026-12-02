@@ -1,4 +1,4 @@
-const { configMessages, MED_MAX } = require('../src/pkjs/config_messages');
+const { configMessages, medUid, MED_MAX } = require('../src/pkjs/config_messages');
 
 function med(n) {
   return {
@@ -24,6 +24,32 @@ describe('configMessages', () => {
     expect(parts[0].medId).toBeUndefined();
     expect(parts[0].times).toEqual([{ h: 8, m: 0 }, { h: 20, m: 0 }]);
     expect(parts[1].knownTakers).toBeUndefined();
+  });
+
+  test('sends a uid in place of the medId', () => {
+    const parts = configMessages({ meds: [med(1), { name: 'No id' }] }).map((p) => JSON.parse(p));
+    expect(parts[0].uid).toBe(medUid('id-1'));
+    expect(parts[1].uid).toBeUndefined();
+  });
+
+  test('sends no uid for meds whose uids clash', () => {
+    // These two medIds hash to the same uid.
+    expect(medUid('id-149599')).toBe(medUid('id-312382'));
+    const meds = [{ medId: 'id-149599' }, { medId: 'id-1' }, { medId: 'id-312382' }];
+    const parts = configMessages({ meds: meds }).map((p) => JSON.parse(p));
+    expect(parts[0].uid).toBeUndefined();
+    expect(parts[1].uid).toBe(medUid('id-1'));
+    expect(parts[2].uid).toBeUndefined();
+  });
+
+  test('a uid fits in 31 bits and is never 0', () => {
+    ['id-1', 'id-2', 'a', ''.padEnd(36, 'f')].forEach((id) => {
+      const uid = medUid(id);
+      expect(uid).toBeGreaterThan(0);
+      expect(uid).toBeLessThan(2 ** 31);
+    });
+    expect(medUid('id-1')).not.toBe(medUid('id-2'));
+    expect(medUid('')).toBe(0);
   });
 
   test('an empty list still sends the settings', () => {

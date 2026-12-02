@@ -19,6 +19,7 @@
 #define KEY_MED_INDEX    MESSAGE_KEY_MedIndex
 #define KEY_DOSE_TS      MESSAGE_KEY_DoseTs
 #define KEY_REQUEST_SYNC MESSAGE_KEY_RequestSync
+#define KEY_MED_UID      MESSAGE_KEY_MedUid
 
 // jsmn token budget for a single med object (worst case ~35 tokens; 64 is ample).
 #define MED_TOKEN_COUNT  64
@@ -152,6 +153,9 @@ static void parse_med_object(const char *js, size_t len, MedEntry *med) {
             char buf[48];
             jsmn_str(js, val, buf, sizeof(buf));
             med->color = gcolor_from_name(buf);
+
+        } else if (jsmn_eq(js, key, "uid")) {
+            med->uid = (uint32_t)jsmn_toi(js, val);
 
         } else if (jsmn_eq(js, key, "vibePattern")) {
             char buf[8];
@@ -315,6 +319,9 @@ void appmessage_send_action(uint8_t med_index, const char *action, uint32_t dose
     dict_write_cstring(iter, KEY_ACTION,    action);
     dict_write_uint8(iter,   KEY_MED_INDEX, med_index);
     dict_write_uint32(iter,  KEY_DOSE_TS,   dose_ts);
+    // The phone finds the med by uid, since its list may have changed.
+    const MedEntry *med = med_list_get(med_index);
+    if (med && med->uid) dict_write_uint32(iter, KEY_MED_UID, med->uid);
     app_message_outbox_send();
 }
 

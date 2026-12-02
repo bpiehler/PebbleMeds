@@ -89,8 +89,10 @@ The config goes to the watch as one AppMessage per med, in list order, then
 one with the settings (`config_messages.js`). `ChunkIndex` is the message's
 place and `ChunkTotal` is the med count plus one. Each message is one JSON
 object, at most about 600 bytes, which fits the 768-byte inbox. The phone
-leaves out `medId` and `knownTakers`, which the watch does not read, and
-tries a failed message 3 more times.
+leaves out `medId` and `knownTakers`, and sends `uid` in place of `medId`: a
+31-bit hash of it that the watch keeps in 4 bytes. Meds whose hashes
+clash get no `uid`, so they are matched as before. It tries a failed message
+3 more times.
 
 - The watch parses each med straight into the list, so it needs no buffer
   for the whole config. A 16-med config of about 5 KB loads on aplite.
@@ -104,13 +106,17 @@ tries a failed message 3 more times.
 
 The dose log and the snooze keep a med index. When a config deletes, moves or
 adds meds, the watch matches each med of the saved list to the new list by
-name and taker (`med_list_match_saved`), trying the same index first. It moves
-log entries and the snooze to the new index. Log entries of a med that is gone
-match no med, and its snooze is dropped. The phone does the same to its log
-when the config page is saved (`log_remap.js`), matching by `medId` when both
-meds have one. So a renamed med keeps its marks on the phone but not on the
-watch, which has no `medId`. Unsent actions need no remap, since they go
-before a config.
+`uid` when both have one, and otherwise by name and taker
+(`med_list_match_saved`), trying the same index first. It moves log entries
+and the snooze to the new index. Log entries of a med that is gone match no
+med, and its snooze is dropped. The phone does the same to its log when the
+config page is saved (`log_remap.js`), matching by `medId` when both meds have
+one.
+
+Each action from the watch carries the med's `uid` as `MedUid`, since the
+watch may act before it has a new list. The phone uses the med with that uid
+(`actionMedIndex`) and drops an action for a med that is gone. An action with
+no uid, or one that two meds share, keeps its index.
 
 ### Timeline Pin Cleanup API
 

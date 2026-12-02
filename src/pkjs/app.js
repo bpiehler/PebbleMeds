@@ -23,6 +23,7 @@ var KEY_ACTION       = 10003;
 var KEY_MED_INDEX    = 10004;
 var KEY_DOSE_TS      = 10005;
 var KEY_REQUEST_SYNC = 10006;
+var KEY_MED_UID      = 10007;
 
 try {
   if (typeof Pebble !== 'undefined' && Pebble.MessageKey) {
@@ -33,6 +34,7 @@ try {
     KEY_MED_INDEX    = Pebble.MessageKey.MedIndex    || KEY_MED_INDEX;
     KEY_DOSE_TS      = Pebble.MessageKey.DoseTs      || KEY_DOSE_TS;
     KEY_REQUEST_SYNC = Pebble.MessageKey.RequestSync || KEY_REQUEST_SYNC;
+    KEY_MED_UID      = Pebble.MessageKey.MedUid      || KEY_MED_UID;
   }
 } catch (e) {
   console.log('Error initializing message keys: ' + e.message);
@@ -211,8 +213,15 @@ Pebble.addEventListener('appmessage', function (e) {
 
     if (msg.hasOwnProperty(KEY_ACTION)) {
       var action   = msg[KEY_ACTION];
-      var medIndex = msg[KEY_MED_INDEX];
       var doseTs   = msg[KEY_DOSE_TS] || Math.floor(Date.now() / 1000);
+      // The watch's index is from its list, which can be older than the phone's.
+      var saved    = loadConfig();
+      var medIndex = require('./log_remap').actionMedIndex((saved && saved.meds) || [],
+        msg[KEY_MED_INDEX], msg[KEY_MED_UID]);
+      if (medIndex < 0) {
+        console.log('Action for a med no longer in the list: ' + action);
+        return;
+      }
 
       logDoseAction(action, medIndex, doseTs);
 

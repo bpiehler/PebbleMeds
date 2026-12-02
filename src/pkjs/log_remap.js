@@ -40,4 +40,18 @@ function remapLog(log, oldCfg, newCfg) {
   return out;
 }
 
-module.exports = { matchMeds: matchMeds, remapLog: remapLog };
+// The index of the med a watch action names by uid, or -1 if that med is gone.
+// An action from a watch that sends no uid keeps its index.
+function actionMedIndex(meds, medIndex, uid) {
+  if (!uid) return medIndex;
+  var medUid = require('./config_messages').medUid;
+  var hits = [];
+  meds.forEach(function (m, i) {
+    if (m && m.medId && medUid(m.medId) === uid) hits.push(i);
+  });
+  if (hits.length === 1) return hits[0];
+  // Meds that share a uid keep the index, as the watch sent them none.
+  return hits.length ? medIndex : -1;
+}
+
+module.exports = { matchMeds: matchMeds, remapLog: remapLog, actionMedIndex: actionMedIndex };

@@ -68,6 +68,8 @@ void med_list_init(void) {
         s_count = (uint8_t)persist_read_int(PERSIST_KEY_MED_COUNT);
         if (s_count > MED_MAX) s_count = MED_MAX;
         for (uint8_t i = 0; i < s_count; i++) {
+            // A med saved by an older version is shorter; its newer fields stay 0.
+            memset(&s_meds[i], 0, sizeof(MedEntry));
             persist_read_data(PERSIST_KEY_MED_BASE + i, &s_meds[i], sizeof(MedEntry));
         }
     } 
@@ -94,12 +96,15 @@ uint8_t med_list_match_saved(uint8_t *map) {
     MedEntry old;
     for (uint8_t i = 0; i < n; i++) {
         map[i] = MED_REMOVED;
+        memset(&old, 0, sizeof(old));
         persist_read_data(PERSIST_KEY_MED_BASE + i, &old, sizeof(MedEntry));
         // The same index first, so meds with the same name and taker keep their order.
         for (uint8_t k = 0; k < s_count; k++) {
             uint8_t j = (uint8_t)((i + k) % s_count);
-            if (!(claimed & (1u << j)) && strcmp(old.name, s_meds[j].name) == 0 &&
-                strcmp(old.taker, s_meds[j].taker) == 0) {
+            const MedEntry *now = &s_meds[j];
+            bool same = (old.uid && now->uid) ? old.uid == now->uid
+                        : strcmp(old.name, now->name) == 0 && strcmp(old.taker, now->taker) == 0;
+            if (!(claimed & (1u << j)) && same) {
                 claimed |= 1u << j;
                 map[i] = j;
                 break;

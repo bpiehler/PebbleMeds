@@ -1,4 +1,4 @@
-const { matchMeds, remapLog } = require('../src/pkjs/log_remap');
+const { matchMeds, remapLog, actionMedIndex } = require('../src/pkjs/log_remap');
 
 const a = { medId: 'a', name: 'Aspirin', taker: 'Self' };
 const b = { medId: 'b', name: 'Biotin', taker: 'Self' };
@@ -39,5 +39,34 @@ describe('remapLog', () => {
       { medIndex: 1, ts: 200, status: 'skipped' },
       { medIndex: 0, ts: 300, status: 'taken' },
     ]);
+  });
+});
+
+describe('actionMedIndex', () => {
+  const { medUid } = require('../src/pkjs/config_messages');
+
+  test('keeps the index when the med there has the uid', () => {
+    expect(actionMedIndex([a, b, c], 1, medUid('b'))).toBe(1);
+  });
+
+  test('finds a med that moved', () => {
+    expect(actionMedIndex([b, c], 1, medUid('b'))).toBe(0);
+  });
+
+  test('finds a renamed med', () => {
+    expect(actionMedIndex([c, Object.assign({}, b, { name: 'Biotin 5mg' })], 0, medUid('b'))).toBe(1);
+  });
+
+  test('gives -1 for a med that was deleted', () => {
+    expect(actionMedIndex([a, c], 1, medUid('b'))).toBe(-1);
+  });
+
+  test('keeps the index when meds share the uid', () => {
+    const x = { medId: 'id-149599' }, y = { medId: 'id-312382' };
+    expect(actionMedIndex([x, a, y], 2, medUid('id-149599'))).toBe(2);
+  });
+
+  test('keeps the index from a watch that sends no uid', () => {
+    expect(actionMedIndex([b, c], 1, undefined)).toBe(1);
   });
 });
