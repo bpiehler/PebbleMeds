@@ -94,16 +94,14 @@ describe('buildPin', function () {
     expect(buildPin(med, FIXED_TS, false).layout.type).toBe('genericPin');
   });
 
-  test('has Taken and Snooze actions with correct launchCodes', function () {
+  test('has one Open in Pebble Meds action that names the dose', function () {
     var med = { medId: MED_A_ID, name: 'A', taker: 'Self' };
-    var actions = buildPin(med, FIXED_TS, false).actions;
-    expect(actions).toHaveLength(2);
-    var taken  = actions.find(function (a) { return a.title === 'Taken'; });
-    var snooze = actions.find(function (a) { return a.title === 'Snooze'; });
-    expect(taken.launchCode).toBe(1);
-    expect(snooze.launchCode).toBe(2);
-    expect(taken.type).toBe('openWatchApp');
-    expect(snooze.type).toBe('openWatchApp');
+    var actions = buildPin(med, FIXED_TS, false, 3).actions;
+    expect(actions).toHaveLength(1);
+    var minutes = Math.floor((FIXED_TS - 1672531200) / 60);
+    expect(actions[0].title).toBe('Open in Pebble Meds');
+    expect(actions[0].type).toBe('openWatchApp');
+    expect(actions[0].launchCode).toBe(minutes * 64 + 3 * 4 + 1);
   });
 
 });
@@ -280,4 +278,122 @@ describe('pushTimelinePins', function () {
     expect(function () { pushTimelinePins(cfg); }).not.toThrow();
   });
 
+});
+
+// ---------------------------------------------------------------------------
+// launchCode: action, med index and dose minute packed for the watch
+// ---------------------------------------------------------------------------
+
+describe('launchCode', function () {
+  var launchCode = timeline.launchCode;
+
+  test('packs the fields so the watch can unpack them', function () {
+    var ts = 1794700800;  // 2026-11-15 00:00 UTC
+    var code = launchCode(2, 15, ts);
+    expect(code & 3).toBe(2);
+    expect((code >>> 2) & 0xF).toBe(15);
+    expect(1672531200 + (code >>> 6) * 60).toBe(ts);
+  });
+
+  test('stays below 2^31 for decades', function () {
+    var ts = Date.UTC(2080, 0, 1) / 1000;
+    expect(launchCode(2, 15, ts)).toBeLessThan(Math.pow(2, 31));
+  });
+
+  test('is never confused with the old fixed codes 1 and 2', function () {
+    expect(launchCode(1, 0, FIXED_TS)).toBeGreaterThanOrEqual(64);
+  });
+
+  test('just opens the app for a med the watch does not keep', function () {
+    expect(launchCode(1, 16, FIXED_TS)).toBe(1);
+  });
+});
+
+describe('pushTimelinePins answered doses', function () {
+  test('uses the dose log to show answered doses', function () {
+    storedItems = {
+      pebble_meds_log: JSON.stringify([
+        { medIndex: 0, ts: FIXED_TS, status: 'skipped' },
+        { medIndex: 0, ts: FIXED_TS + 3600, status: 'snooze' },
+      ]),
+    };
+    schedule.getNextDoseTimes.mockReturnValue([FIXED_TS, FIXED_TS + 3600]);
+    Pebble.insertTimelinePin.mockClear();
+    pushTimelinePins({ meds: [{ medId: MED_A_ID, name: 'A', taker: 'Self' }], settings: {} });
+    var pins = Pebble.insertTimelinePin.mock.calls.map(function (c) { return JSON.parse(c[0]); });
+    expect(pins[0].layout.subtitle).toBe('Skipped');
+    expect(pins[1].layout.subtitle).toBeUndefined();
+  });
+
+  test('keeps the pin of a dose answered after its time', function () {
+    storedItems = {
+      pebble_meds_log: JSON.stringify([
+        { medIndex: 0, ts: FIXED_TS, status: 'taken' },
+        { medIndex: 0, ts: FIXED_TS - 2 * 86400, status: 'taken' },
+      ]),
+    };
+    var spy = jest.spyOn(Date, 'now').mockReturnValue((FIXED_TS + 600) * 1000);
+    schedule.getNextDoseTimes.mockReturnValue([FIXED_TS + 86400]);
+    Pebble.insertTimelinePin.mockClear();
+    pushTimelinePins({ meds: [{ medId: MED_A_ID, name: 'A', taker: 'Self' }], settings: {} });
+    spy.mockRestore();
+    var pins = Pebble.insertTimelinePin.mock.calls.map(function (c) { return JSON.parse(c[0]); });
+    expect(pins).toHaveLength(2);
+    expect(pins[0].time).toBe(new Date(FIXED_TS * 1000).toISOString());
+    expect(pins[0].layout.subtitle).toBe('Taken');
+  });
+
+  test('keeps the pins of the last day, answered or not', function () {
+    storedItems = {};
+    var spy = jest.spyOn(Date, 'now').mockReturnValue((FIXED_TS + 3 * 3600) * 1000);
+    schedule.getNextDoseTimes.mockClear();
+    schedule.getNextDoseTimes.mockReturnValue([FIXED_TS, FIXED_TS + 86400]);
+    Pebble.insertTimelinePin.mockClear();
+    pushTimelinePins({ meds: [{ medId: MED_A_ID, name: 'A', taker: 'Self' }], settings: {} });
+    spy.mockRestore();
+    var from = schedule.getNextDoseTimes.mock.calls[0][1];
+    expect(from).toBe(FIXED_TS + 3 * 3600 - 24 * 3600);
+    var pins = Pebble.insertTimelinePin.mock.calls.map(function (c) { return JSON.parse(c[0]); });
+    expect(pins).toHaveLength(2);
+    expect(pins[0].time).toBe(new Date(FIXED_TS * 1000).toISOString());
+    expect(pins[0].layout.subtitle).toBeUndefined();
+  });
+
+  function earlyTakenPins(nextTimes) {
+    storedItems = {
+      pebble_meds_log: JSON.stringify([{ medIndex: 0, ts: FIXED_TS, status: 'taken' }]),
+    };
+    var spy = jest.spyOn(Date, 'now').mockReturnValue((FIXED_TS - 600) * 1000);
+    schedule.getNextDoseTimes.mockReturnValue(nextTimes);
+    Pebble.insertTimelinePin.mockClear();
+    pushTimelinePins({ meds: [{ medId: MED_A_ID, name: 'A', taker: 'Self' }], settings: {} });
+    spy.mockRestore();
+    return Pebble.insertTimelinePin.mock.calls.map(function (c) { return JSON.parse(c[0]); });
+  }
+
+  test('keeps the pin of an interval dose taken before its time', function () {
+    // The schedule restarts after the dose, so the dose's own time is not in it.
+    var pins = earlyTakenPins([FIXED_TS + 8 * 3600]);
+    expect(pins.map(function (p) { return p.layout.subtitle; })).toEqual(['Taken', undefined]);
+  });
+
+  test('makes one pin for a fixed dose taken before its time', function () {
+    var pins = earlyTakenPins([FIXED_TS, FIXED_TS + 86400]);
+    expect(pins).toHaveLength(2);
+    expect(pins[0].layout.subtitle).toBe('Taken');
+  });
+});
+
+describe('buildPin answered', function () {
+  var med = { medId: MED_A_ID, name: 'A', taker: 'Self' };
+
+  test('a taken dose shows Taken and keeps its action', function () {
+    var pin = buildPin(med, FIXED_TS, false, 0, 'taken');
+    expect(pin.layout.subtitle).toBe('Taken');
+    expect(pin.actions).toHaveLength(1);
+  });
+
+  test('a skipped dose shows Skipped', function () {
+    expect(buildPin(med, FIXED_TS, false, 0, 'skipped').layout.subtitle).toBe('Skipped');
+  });
 });
