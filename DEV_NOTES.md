@@ -83,9 +83,40 @@ Pin IDs use the format `pebble-meds-{medId}-{timestamp}`. The `medId` is a stabl
 
 First-time upgrade: old index-based pins (`pebble-meds-{index}-{ts}`) from before medId exist as permanent orphans until they age past the 48h horizon — unavoidable without knowing historical timestamps.
 
-### AppMessage Chunking
+### Config Messages
 
-JSON config is ~3KB; max AppMessage inbox size is 768 bytes. Config is split into chunks of ~200 bytes each, reassembled on watch. Buffer is 3300 bytes.
+The config goes to the watch as one AppMessage per med, in list order, then
+one with the settings (`config_messages.js`). `ChunkIndex` is the message's
+place and `ChunkTotal` is the med count plus one. Each message is one JSON
+object, at most about 600 bytes, which fits the 768-byte inbox. The phone
+leaves out `medId` and `knownTakers`, and sends `uid` in place of `medId`: a
+31-bit hash of it that the watch keeps in 4 bytes. Meds whose hashes
+clash get no `uid`, so they are matched as before. It tries a failed message
+3 more times.
+
+- The watch parses each med straight into the list, so it needs no buffer
+  for the whole config. A 16-med config of about 5 KB loads on aplite.
+- At the first message the watch saves the current list. If a message is
+  missing or out of order, or the app exits before the last one, it reads
+  that saved list back. The med count changes only when the settings arrive.
+- The phone and the watch ship together in the pbw, so the message format can
+  change freely. Only the config page's output must stay compatible.
+
+### Marks Follow Their Med
+
+The dose log and the snooze keep a med index. When a config deletes, moves or
+adds meds, the watch matches each med of the saved list to the new list by
+`uid` when both have one, and otherwise by name and taker
+(`med_list_match_saved`), trying the same index first. It moves log entries
+and the snooze to the new index. Log entries of a med that is gone match no
+med, and its snooze is dropped. The phone does the same to its log when the
+config page is saved (`log_remap.js`), matching by `medId` when both meds have
+one.
+
+Each action from the watch carries the med's `uid` as `MedUid`, since the
+watch may act before it has a new list. The phone uses the med with that uid
+(`actionMedIndex`) and drops an action for a med that is gone. An action with
+no uid, or one that two meds share, keeps its index.
 
 ### Timeline Pin Cleanup API
 

@@ -2,6 +2,7 @@
 #include "med_list.h"
 #include "dose_list_window.h"
 #include "notifications.h"
+#include "dose_log.h"
 #include "jsmn.h"
 #include <pebble.h>
 #include <string.h>
@@ -18,13 +19,12 @@
 #define KEY_MED_INDEX    MESSAGE_KEY_MedIndex
 #define KEY_DOSE_TS      MESSAGE_KEY_DoseTs
 #define KEY_REQUEST_SYNC MESSAGE_KEY_RequestSync
+#define KEY_MED_UID      MESSAGE_KEY_MedUid
 
-// Chunked JSON reassembly. 16 meds * ~200 bytes each + overhead.
-#define JSON_BUF_SIZE    3300
 // jsmn token budget for a single med object (worst case ~35 tokens; 64 is ample).
 #define MED_TOKEN_COUNT  64
 
-static char    s_json_buf[JSON_BUF_SIZE];
+// A config arrives as one message per med, then one with the settings.
 static uint8_t s_expected_chunks = 0;
 static uint8_t s_received_chunks = 0;
 
@@ -58,42 +58,6 @@ static int jsmn_subtree_size(jsmntok_t *tokens, int i) {
         j += jsmn_subtree_size(tokens, j);
     }
     return j - i;
-}
-
-// ---------------------------------------------------------------------------
-// JSON string helpers: find matching brace/bracket accounting for strings
-// ---------------------------------------------------------------------------
-
-static const char *find_matching_brace(const char *start) {
-    int depth = 0;
-    bool in_str = false;
-    for (const char *p = start; *p != '\0'; p++) {
-        if (in_str) {
-            if (*p == '\\') { p++; continue; }
-            if (*p == '"')  in_str = false;
-        } else {
-            if (*p == '"') { in_str = true; continue; }
-            if (*p == '{') depth++;
-            if (*p == '}' && --depth == 0) return p;
-        }
-    }
-    return NULL;
-}
-
-static const char *find_matching_bracket(const char *start) {
-    int depth = 0;
-    bool in_str = false;
-    for (const char *p = start; *p != '\0'; p++) {
-        if (in_str) {
-            if (*p == '\\') { p++; continue; }
-            if (*p == '"')  in_str = false;
-        } else {
-            if (*p == '"') { in_str = true; continue; }
-            if (*p == '[') depth++;
-            if (*p == ']' && --depth == 0) return p;
-        }
-    }
-    return NULL;
 }
 
 // ---------------------------------------------------------------------------
@@ -190,6 +154,9 @@ static void parse_med_object(const char *js, size_t len, MedEntry *med) {
             jsmn_str(js, val, buf, sizeof(buf));
             med->color = gcolor_from_name(buf);
 
+        } else if (jsmn_eq(js, key, "uid")) {
+            med->uid = (uint32_t)jsmn_toi(js, val);
+
         } else if (jsmn_eq(js, key, "vibePattern")) {
             char buf[8];
             jsmn_str(js, val, buf, sizeof(buf));
@@ -253,68 +220,52 @@ static void parse_settings_object(const char *js, size_t len) {
 }
 
 // ---------------------------------------------------------------------------
-// Find a root-level JSON key's value start.
-// Searches for "key": — safe because we control the format from config.html.
+// Config transfer
 // ---------------------------------------------------------------------------
 
-static const char *find_root_value(const char *json, const char *key) {
-    char pattern[48];
-    snprintf(pattern, sizeof(pattern), "\"%s\"", key);
-    const char *p = json;
-    while ((p = strstr(p, pattern)) != NULL) {
-        const char *after = p + strlen(pattern);
-        while (*after == ' ' || *after == '\t') after++;
-        if (*after == ':') return after + 1; // points to value (may have leading space)
-        p += strlen(pattern); // false positive, keep searching
-    }
-    return NULL;
+// Drops a config that stopped part way, putting back the list saved when it began.
+static void abort_config(void) {
+    if (s_received_chunks > 0) med_list_init();
+    s_expected_chunks = 0;
+    s_received_chunks = 0;
 }
 
-// ---------------------------------------------------------------------------
-// Main JSON processing — called once all chunks have been assembled
-// ---------------------------------------------------------------------------
-
-static void process_config_json(const char *json) {
-    uint8_t new_count = 0;
-
-    // ---- Parse meds array ----
-    const char *meds_val = find_root_value(json, "meds");
-    if (meds_val) {
-        while (*meds_val == ' ' || *meds_val == '\t') meds_val++;
-        if (*meds_val == '[') {
-            const char *arr_end = find_matching_bracket(meds_val);
-            const char *p = meds_val + 1;
-            while (new_count < MED_MAX && p && p < arr_end) {
-                while (*p == ' ' || *p == '\n' || *p == '\r' || *p == '\t' || *p == ',') p++;
-                if (*p != '{') break;
-                const char *obj_end = find_matching_brace(p);
-                if (!obj_end) break;
-
-                MedEntry entry;
-                memset(&entry, 0, sizeof(entry));
-                entry.color = GColorWhite;
-                parse_med_object(p, (size_t)(obj_end - p + 1), &entry);
-                med_list_set(new_count, &entry);
-                new_count++;
-                p = obj_end + 1;
-            }
-        }
+static void receive_config_part(uint8_t index, uint8_t total, const char *json) {
+    if (index == 0) {
+        if (total == 0) return;
+        abort_config();
+        med_list_save();
+        s_expected_chunks = total;
+    } else if (index != s_received_chunks || s_expected_chunks == 0) {
+        // A part out of order, as when two sends overlap; drop the whole config.
+        APP_LOG(APP_LOG_LEVEL_WARNING, "Config part %d out of order", index);
+        abort_config();
+        return;
     }
-    med_list_set_count(new_count);
+    s_received_chunks++;
 
-    // ---- Parse settings ----
-    const char *settings_val = find_root_value(json, "settings");
-    if (settings_val) {
-        while (*settings_val == ' ' || *settings_val == '\t') settings_val++;
-        if (*settings_val == '{') {
-            const char *obj_end = find_matching_brace(settings_val);
-            if (obj_end) {
-                parse_settings_object(settings_val, (size_t)(obj_end - settings_val + 1));
-            }
-        }
+    // The last part holds the settings; the ones before it are the meds in order.
+    if (s_received_chunks < s_expected_chunks) {
+        if (index >= MED_MAX) return;
+        MedEntry entry;
+        memset(&entry, 0, sizeof(entry));
+        entry.color = GColorWhite;
+        parse_med_object(json, strlen(json), &entry);
+        med_list_set(index, &entry);
+        return;
     }
+    parse_settings_object(json, strlen(json));
+    med_list_set_count(index);
+    // The saved list is the one before this config: move marks and snoozes to their meds.
+    uint8_t map[MED_MAX];
+    uint8_t old_count = med_list_match_saved(map);
+    dose_log_remap(map, old_count);
+    notifications_remap(map, old_count);
+    med_list_save();
+    s_expected_chunks = 0;
+    s_received_chunks = 0;
 
-    APP_LOG(APP_LOG_LEVEL_INFO, "Config applied: %d meds", new_count);
+    APP_LOG(APP_LOG_LEVEL_INFO, "Config applied: %d meds", med_list_count());
     dose_list_window_refresh();
     notifications_schedule_wakeups();
 }
@@ -329,28 +280,7 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
     Tuple *json_t  = dict_find(iter, KEY_CONFIG_JSON);
 
     if (total_t && index_t && json_t) {
-        uint8_t total = total_t->value->uint8;
-        uint8_t index = index_t->value->uint8;
-        const char *chunk = json_t->value->cstring;
-
-        if (index == 0) {
-            s_json_buf[0]     = '\0';
-            s_expected_chunks = total;
-            s_received_chunks = 0;
-        }
-
-        size_t cur_len   = strlen(s_json_buf);
-        size_t chunk_len = strlen(chunk);
-        if (cur_len + chunk_len < JSON_BUF_SIZE) {
-            strcat(s_json_buf, chunk);
-            s_received_chunks++;
-        } else {
-            APP_LOG(APP_LOG_LEVEL_ERROR, "JSON buffer overflow at chunk %d", index);
-        }
-
-        if (s_received_chunks == s_expected_chunks) {
-            process_config_json(s_json_buf);
-        }
+        receive_config_part(index_t->value->uint8, total_t->value->uint8, json_t->value->cstring);
     }
 
     if (dict_find(iter, KEY_REQUEST_SYNC)) {
@@ -380,6 +310,7 @@ void appmessage_init(void) {
 
 void appmessage_deinit(void) {
     app_message_deregister_callbacks();
+    abort_config();
 }
 
 void appmessage_send_action(uint8_t med_index, const char *action, uint32_t dose_ts) {
@@ -388,6 +319,9 @@ void appmessage_send_action(uint8_t med_index, const char *action, uint32_t dose
     dict_write_cstring(iter, KEY_ACTION,    action);
     dict_write_uint8(iter,   KEY_MED_INDEX, med_index);
     dict_write_uint32(iter,  KEY_DOSE_TS,   dose_ts);
+    // The phone finds the med by uid, since its list may have changed.
+    const MedEntry *med = med_list_get(med_index);
+    if (med && med->uid) dict_write_uint32(iter, KEY_MED_UID, med->uid);
     app_message_outbox_send();
 }
 

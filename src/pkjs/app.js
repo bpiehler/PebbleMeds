@@ -15,7 +15,6 @@ console.log('PebbleMeds JS starting');
 // Constants and Globals
 // ---------------------------------------------------------------------------
 var CONFIG_URL = 'https://bpiehler.github.io/PebbleMeds/src/pkjs/config.html';
-var CHUNK_SIZE = 200;
 
 var KEY_CONFIG_JSON  = 10000;
 var KEY_CHUNK_INDEX  = 10001;
@@ -24,6 +23,7 @@ var KEY_ACTION       = 10003;
 var KEY_MED_INDEX    = 10004;
 var KEY_DOSE_TS      = 10005;
 var KEY_REQUEST_SYNC = 10006;
+var KEY_MED_UID      = 10007;
 
 try {
   if (typeof Pebble !== 'undefined' && Pebble.MessageKey) {
@@ -34,6 +34,7 @@ try {
     KEY_MED_INDEX    = Pebble.MessageKey.MedIndex    || KEY_MED_INDEX;
     KEY_DOSE_TS      = Pebble.MessageKey.DoseTs      || KEY_DOSE_TS;
     KEY_REQUEST_SYNC = Pebble.MessageKey.RequestSync || KEY_REQUEST_SYNC;
+    KEY_MED_UID      = Pebble.MessageKey.MedUid      || KEY_MED_UID;
   }
 } catch (e) {
   console.log('Error initializing message keys: ' + e.message);
@@ -81,6 +82,18 @@ function logDoseAction(action, medIndex, ts) {
   }
 }
 
+// Moves the saved log's entries to their meds' places in the new config.
+function remapSavedLog(oldCfg, newCfg) {
+  try {
+    var raw = localStorage.getItem('pebble_meds_log');
+    if (!raw || !oldCfg) return;
+    var log = require('./log_remap').remapLog(JSON.parse(raw), oldCfg, newCfg);
+    localStorage.setItem('pebble_meds_log', JSON.stringify(log));
+  } catch (e) {
+    console.log('localStorage: remapSavedLog failed: ' + e.message);
+  }
+}
+
 function getConfigUrl() {
   try {
     var cfg = loadConfig();
@@ -93,34 +106,35 @@ function getConfigUrl() {
   return CONFIG_URL;
 }
 
+// Tries a failed config message this many more times.
+var SEND_RETRIES = 3;
+
 function sendConfigToWatch(cfg) {
   try {
-    var json = JSON.stringify(cfg);
-    var chunks = [];
-    for (var i = 0; i < json.length; i += CHUNK_SIZE) {
-      chunks.push(json.slice(i, i + CHUNK_SIZE));
-    }
+    var parts = require('./config_messages').configMessages(cfg);
+    var total = parts.length;
+    console.log('Sending config in ' + total + ' message(s)');
 
-    var total = chunks.length;
-    console.log('Sending config in ' + total + ' chunk(s), total ' + json.length + ' bytes');
-
-    var sendChunk = function(idx) {
+    var sendPart = function (idx, tries) {
       if (idx >= total) {
         console.log('Config send complete');
         return;
       }
       var msg = {};
-      msg[KEY_CONFIG_JSON] = chunks[idx];
+      msg[KEY_CONFIG_JSON] = parts[idx];
       msg[KEY_CHUNK_INDEX] = idx;
       msg[KEY_CHUNK_TOTAL] = total;
       Pebble.sendAppMessage(
         msg,
-        function () { sendChunk(idx + 1); },
-        function (err) { console.log('Chunk ' + idx + ' failed: ' + JSON.stringify(err)); }
+        function () { sendPart(idx + 1, 0); },
+        function (err) {
+          console.log('Config part ' + idx + ' failed: ' + JSON.stringify(err));
+          if (tries < SEND_RETRIES) sendPart(idx, tries + 1);
+        }
       );
     };
 
-    sendChunk(0);
+    sendPart(0, 0);
   } catch (e) {
     console.log('sendConfigToWatch failed: ' + e.message);
   }
@@ -173,6 +187,7 @@ Pebble.addEventListener('webviewclosed', function (e) {
   }
 
   if (cfg) {
+    remapSavedLog(loadConfig(), cfg);
     saveConfig(cfg);
     sendConfigToWatch(cfg);
     try {
@@ -198,8 +213,15 @@ Pebble.addEventListener('appmessage', function (e) {
 
     if (msg.hasOwnProperty(KEY_ACTION)) {
       var action   = msg[KEY_ACTION];
-      var medIndex = msg[KEY_MED_INDEX];
       var doseTs   = msg[KEY_DOSE_TS] || Math.floor(Date.now() / 1000);
+      // The watch's index is from its list, which can be older than the phone's.
+      var saved    = loadConfig();
+      var medIndex = require('./log_remap').actionMedIndex((saved && saved.meds) || [],
+        msg[KEY_MED_INDEX], msg[KEY_MED_UID]);
+      if (medIndex < 0) {
+        console.log('Action for a med no longer in the list: ' + action);
+        return;
+      }
 
       logDoseAction(action, medIndex, doseTs);
 

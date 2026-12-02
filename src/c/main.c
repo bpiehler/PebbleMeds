@@ -54,9 +54,10 @@ static void init(void) {
 
 static void deinit(void) {
   // Persist current medication list and state before exit.
+  // A config still arriving is dropped before the list is saved.
+  appmessage_deinit();
   dose_log_deinit();
   med_list_deinit();
-  appmessage_deinit();
 }
 
 // ---------------------------------------------------------------------------
