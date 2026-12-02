@@ -145,9 +145,13 @@ Pebble.addEventListener('ready', function () {
   }
 });
 
+// The saved config when the page opened, to tell the page's changes from the watch's.
+var pageOpenedWith = null;
+
 Pebble.addEventListener('showConfiguration', function () {
   console.log('showConfiguration event');
   try {
+    pageOpenedWith = loadConfig();
     var url = getConfigUrl();
     console.log('Opening config URL: ' + url);
     Pebble.openURL(url);
@@ -173,6 +177,7 @@ Pebble.addEventListener('webviewclosed', function (e) {
   }
 
   if (cfg) {
+    cfg = require('./watch_fields').keepWatchChanges(pageOpenedWith, loadConfig(), cfg);
     saveConfig(cfg);
     sendConfigToWatch(cfg);
     try {
