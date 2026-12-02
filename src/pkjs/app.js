@@ -89,6 +89,8 @@ function setMedPaused(medIndex, paused) {
   if (paused) med.paused = true;
   else delete med.paused;
   saveConfig(cfg);
+  // Sent back so a config already on its way can't undo the pause on the watch.
+  sendConfigToWatch(cfg);
   try {
     var timeline = require('./timeline');
     if (timeline && timeline.pushTimelinePins) timeline.pushTimelinePins(cfg);
