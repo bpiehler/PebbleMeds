@@ -89,9 +89,11 @@ For the first hour after its time, such a dose reads "Due", in black, since
 its reminder may still be on screen or snoozed.
 
 - The log saves the time it reaches back to (`since`). It starts as the
-  time the log was made, so a new install or an upgrade shows no missed
-  doses. When a full log drops an entry, `since` moves to just after that
-  entry's dose time, since its mark is lost.
+  time the log was made, so a new install shows no missed doses. A log
+  from an older version has no `since`, so it starts at the dose time of
+  its oldest entry, or just after it if the log is full, since earlier
+  entries may be lost. When a full log drops an entry, `since` moves to
+  just after that entry's dose time, since its mark is lost.
 - Each med also has its own start time (key 24). It is set when the med
   is added, or when its name, taker or dose times change in the config,
   so a new or moved dose time does not show as missed at once.

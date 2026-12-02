@@ -28,6 +28,10 @@ void dose_log_init(void) {
         if (s_store.count > DOSE_LOG_MAX) s_store.count = DOSE_LOG_MAX;
         if (s_store.head  >= DOSE_LOG_MAX) s_store.head  = 0;
     }
+    // Older versions kept no start, so the log starts at its oldest entry, or after it if entries were lost.
+    if (s_store.since == 0 && s_store.count > 0) {
+        s_store.since = dose_log_get(0).ts + (s_store.count == DOSE_LOG_MAX ? 1 : 0);
+    }
     if (s_store.since == 0) s_store.since = (uint32_t)time(NULL);
     if (persist_exists(PERSIST_KEY_MED_SINCE)) {
         persist_read_data(PERSIST_KEY_MED_SINCE, s_med_since, sizeof(s_med_since));
