@@ -31,6 +31,7 @@
 | 19 | DoseLogStore | dose_log.c | 30-entry ring buffer |
 | 20 | uint8 | notifications.c | Snoozed med index |
 | 21 | int32 | notifications.c | Snoozed dose timestamp |
+| 24 | uint32[16] | dose_log.c | When each med was added or its dose times last changed |
 
 No key conflicts exist.
 
@@ -76,6 +77,28 @@ Before the heartbeat fix, wakeup chain breaks (app crash, watch reboot) were per
 - `wakeup_schedule()` returns `E_RANGE` for times < 60 seconds from now
 - Wakeups may be cleared on watch reboot or app reinstall
 - There is NO "background app" concept in SDK 3/4 — the Wakeup API IS the background mechanism
+
+### Missed Doses
+
+The dose list shows each med's latest dose from the last 24 hours as
+"Missed" until the dose log has it as taken or skipped, or the med's next
+dose comes due. The missed row takes the place of that med's next dose,
+so each med has one row. Missed doses sort first, since they are the
+oldest. A reminder or snooze for a dose that is already marked is dropped.
+For the first hour after its time, such a dose reads "Due", in black, since
+its reminder may still be on screen or snoozed.
+
+- The log saves the time it reaches back to (`since`). It starts as the
+  time the log was made, so a new install shows no missed doses. A log
+  from an older version has no `since`, so it starts at the dose time of
+  its oldest entry, or just after it if the log is full, since earlier
+  entries may be lost. When a full log drops an entry, `since` moves to
+  just after that entry's dose time, since its mark is lost.
+- Each med also has its own start time (key 24). It is set when the med
+  is added, or when its name, taker or dose times change in the config,
+  so a new or moved dose time does not show as missed at once.
+- Repeat snoozes of one dose share one log entry, so snoozes do not push
+  out the marks.
 
 ### Timeline Pin Management
 

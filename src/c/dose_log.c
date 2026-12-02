@@ -1,20 +1,24 @@
 #include "dose_log.h"
+#include "med_list.h"
 
 // Persist key 19: ring-buffer dose log
-// Layout: { uint8_t count; uint8_t head; DoseLogEntry entries[32]; }
-// Size: 2 + 32 * 8 = 258 bytes — fits in one persist slot (256-byte limit requires
-// careful sizing; entries trimmed to 30 max for safety: 2 + 30*8 = 242 bytes).
+// Layout: { uint8_t count; uint8_t head; DoseLogEntry entries[30]; uint32_t since; }
+// Size: 248 bytes, under the 256-byte limit of one persist slot.
+// Persist key 24: uint32_t since[MED_MAX], when each med was added or last changed.
 
 #define DOSE_LOG_MAX      30
 #define PERSIST_KEY_DOSE_LOG 19
+#define PERSIST_KEY_MED_SINCE 24
 
 typedef struct {
     uint8_t      count;
     uint8_t      head;
     DoseLogEntry entries[DOSE_LOG_MAX];
+    uint32_t     since;  // log start, or just after the newest dose dropped from a full log
 } DoseLogStore;
 
 static DoseLogStore s_store;
+static uint32_t     s_med_since[MED_MAX];
 
 void dose_log_init(void) {
     s_store.count = 0;
@@ -24,13 +28,37 @@ void dose_log_init(void) {
         if (s_store.count > DOSE_LOG_MAX) s_store.count = DOSE_LOG_MAX;
         if (s_store.head  >= DOSE_LOG_MAX) s_store.head  = 0;
     }
+    // Older versions kept no start, so the log starts at its oldest entry, or after it if entries were lost.
+    if (s_store.since == 0 && s_store.count > 0) {
+        s_store.since = dose_log_get(0).ts + (s_store.count == DOSE_LOG_MAX ? 1 : 0);
+    }
+    if (s_store.since == 0) s_store.since = (uint32_t)time(NULL);
+    if (persist_exists(PERSIST_KEY_MED_SINCE)) {
+        persist_read_data(PERSIST_KEY_MED_SINCE, s_med_since, sizeof(s_med_since));
+    }
 }
 
 void dose_log_deinit(void) {
     persist_write_data(PERSIST_KEY_DOSE_LOG, &s_store, sizeof(DoseLogStore));
 }
 
+static bool has_entry(uint8_t med_index, DoseAction action, uint32_t ts) {
+    for (uint8_t i = 0; i < s_store.count; i++) {
+        DoseLogEntry e = dose_log_get(i);
+        if (e.med_index == med_index && e.ts == ts && e.action == action) return true;
+    }
+    return false;
+}
+
 void dose_log_record(uint8_t med_index, DoseAction action, uint32_t ts) {
+    // A dose can be snoozed many times; one entry keeps room for the rest.
+    if (action == DOSE_SNOOZED && has_entry(med_index, DOSE_SNOOZED, ts)) return;
+
+    if (s_store.count == DOSE_LOG_MAX) {
+        // The overwritten mark is lost, so doses up to its time are no longer known.
+        uint32_t lost = s_store.entries[s_store.head].ts + 1;
+        if (lost > s_store.since) s_store.since = lost;
+    }
     s_store.entries[s_store.head] = (DoseLogEntry){
         .ts        = ts,
         .med_index = med_index,
@@ -52,4 +80,19 @@ DoseLogEntry dose_log_get(uint8_t index) {
     // index 0 = oldest, count-1 = newest
     uint8_t ring_index = (s_store.head - s_store.count + index + DOSE_LOG_MAX) % DOSE_LOG_MAX;
     return s_store.entries[ring_index];
+}
+
+bool dose_log_is_marked(uint8_t med_index, uint32_t ts) {
+    return has_entry(med_index, DOSE_TAKEN, ts) || has_entry(med_index, DOSE_SKIPPED, ts);
+}
+
+bool dose_log_covers(uint8_t med_index, uint32_t ts) {
+    if (ts < s_store.since) return false;
+    return med_index >= MED_MAX || ts >= s_med_since[med_index];
+}
+
+void dose_log_restart_med(uint8_t med_index) {
+    if (med_index >= MED_MAX) return;
+    s_med_since[med_index] = (uint32_t)time(NULL);
+    persist_write_data(PERSIST_KEY_MED_SINCE, s_med_since, sizeof(s_med_since));
 }
