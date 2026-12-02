@@ -53,7 +53,7 @@ The JS mirrors are testable without a Pebble emulator.
 
 The `MedEntry` struct is stored as raw binary blobs via `persist_write_data`/`persist_read_data` with `sizeof(MedEntry)`. **New fields must be appended at the END of the struct**, never inserted in the middle. Inserting a field shifts byte offsets of all subsequent fields, corrupting existing users' stored data on upgrade.
 
-- OK: add fields after `vibePattern`
+- OK: add fields after `paused`
 - NOT OK: insert fields between `lastTakenTs` and `shape` (done once, caused shape/color corruption mitigated by JSON sync)
 
 ### 2. Config Page Backward Compatibility (GitHub Pages)
@@ -76,6 +76,19 @@ Before the heartbeat fix, wakeup chain breaks (app crash, watch reboot) were per
 - `wakeup_schedule()` returns `E_RANGE` for times < 60 seconds from now
 - Wakeups may be cleared on watch reboot or app reinstall
 - There is NO "background app" concept in SDK 3/4 — the Wakeup API IS the background mechanism
+
+### Paused Medications
+
+A med can be paused from the config page list, which has an on/off switch for
+each med like the system Alarms list, or from the watch: the dose list's
+action menu has Pause, and a paused med's menu has only Resume. A paused med
+has `"paused": true` in its JSON and `paused` in `MedEntry`. It gets no
+wakeups, no snooze reminder and no timeline pins. The watch list shows it last
+as "Paused", grayed out on color screens.
+
+The watch sends `pause` or `resume` to the phone, which updates its saved
+config and the pins. Keep `collect_dose_events()`, `collectDoseEvents()` and
+`pushTimelinePins()` in step when this changes.
 
 ### Timeline Pin Management
 
@@ -102,6 +115,30 @@ The LSP can't resolve `pebble.h` or Pebble SDK types. These are NOT real errors 
 ### Animation Lifecycle
 
 `PropertyAnimation` objects must be destroyed via `property_animation_destroy()`, NOT `animation_destroy()`. The stopped handler must clear `s_prop_anim` BEFORE calling `animation_unschedule()` to prevent double-free in re-entrant stopped handler calls.
+
+### Reminder and Dose List (modeled on the system alarm)
+
+The detail window follows the PebbleOS alarm popup (`alarm_popup.c`):
+
+- Up = Snooze, Select = Taken, Down = Skip, with the system action bar icons.
+  Back also snoozes.
+- The dose list follows the Alarms app list: Select on a row opens an
+  `ActionMenu` (Taken, Skip). The menu hands over to the result dialog with
+  `action_menu_set_result_window()`. The list and the reminder both mark
+  doses through `dose_action_mark()`.
+- The backlight is left to the system (the wakeup handler already lights it
+  briefly), so an unanswered reminder costs no extra battery. The reminder
+  stays up until answered; if it closes some other way, `window_unload`
+  records an implicit snooze.
+- Each action pushes `confirm_dialog` and then removes the detail window, so a
+  wakeup-launched app exits when the dialog times out (2 s, as the alarm's do).
+
+Assets copied from PebbleOS (Apache 2.0, listed in `NOTICE`):
+`action_bar_icon_check/x/snooze.png` and
+`Pebble_80x80_Generic_confirmation.pdc` (a draw command sequence, loaded as a
+`raw` resource). The sequence is loaded into the heap and does not fit in
+aplite's memory, so the resource is not built for aplite and the dialog shows
+text only.
 
 ### CloudPebble Compatibility
 
