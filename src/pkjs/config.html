@@ -174,6 +174,19 @@
 
   .btn-add:hover { background: rgba(233,69,96,0.1); }
 
+  #backup-text {
+    width: 100%;
+    height: 120px;
+    padding: 8px;
+    background: #0f3460;
+    border: 1px solid #444;
+    border-radius: 8px;
+    color: #e0e0e0;
+    font-family: monospace;
+    font-size: 12px;
+  }
+  #backup-msg { font-size: 13px; margin: 6px 0; min-height: 1em; }
+
   .med-count { font-size: 11px; color: #888; text-align: right; margin-bottom: 6px; }
 
   /* Save button */
@@ -524,6 +537,16 @@
   </div>
 </section>
 
+<!-- Backup -->
+<section>
+  <h2>Backup</h2>
+  <div style="color:#888;font-size:13px;margin-bottom:8px;">Copy the text from Export to keep a copy of your list, or paste one here and tap Import to replace it.</div>
+  <button class="btn-add" onclick="exportConfig()">Export</button>
+  <textarea id="backup-text" spellcheck="false" placeholder="Paste a backup here"></textarea>
+  <div id="backup-msg"></div>
+  <button class="btn-add" onclick="importConfig()">Import</button>
+</section>
+
 <!-- Save bar -->
 <div class="save-bar">
   <button class="btn-save" onclick="saveConfig()">Save &amp; Close</button>
@@ -737,19 +760,7 @@ document.addEventListener("DOMContentLoaded", function () {
   var hash = location.hash.slice(1);
   if (hash) {
     try {
-      var cfg = JSON.parse(decodeURIComponent(hash));
-      meds = cfg.meds || [];
-      if (cfg.settings) {
-        if (cfg.settings.snoozeMins !== undefined) {
-          document.getElementById("snooze-mins").value = cfg.settings.snoozeMins;
-        }
-        if (cfg.settings.privacyMode !== undefined) {
-          document.getElementById("privacy-mode").checked = cfg.settings.privacyMode;
-        }
-        if (cfg.settings.knownTakers && cfg.settings.knownTakers.length) {
-          knownTakers = cfg.settings.knownTakers;
-        }
-      }
+      applyConfig(JSON.parse(decodeURIComponent(hash)));
     } catch (e) {
       meds = [];
     }
@@ -757,6 +768,91 @@ document.addEventListener("DOMContentLoaded", function () {
 
   renderMedList();
 });
+
+// Fills the page from a saved config.
+function applyConfig(cfg) {
+  meds = cfg.meds || [];
+  if (cfg.settings) {
+    if (cfg.settings.snoozeMins !== undefined) {
+      document.getElementById("snooze-mins").value = cfg.settings.snoozeMins;
+    }
+    if (cfg.settings.privacyMode !== undefined) {
+      document.getElementById("privacy-mode").checked = cfg.settings.privacyMode;
+    }
+    if (cfg.settings.knownTakers && cfg.settings.knownTakers.length) {
+      knownTakers = cfg.settings.knownTakers;
+    }
+  }
+}
+
+// The config as the page shows it.
+function currentConfig() {
+  return {
+    meds: meds,
+    settings: {
+      snoozeMins:   parseInt(document.getElementById("snooze-mins").value, 10) || 15,
+      privacyMode:  document.getElementById("privacy-mode").checked,
+      knownTakers:  knownTakers
+    }
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Backup: export and import the config as text
+// ---------------------------------------------------------------------------
+function showBackupMsg(text, ok) {
+  var el = document.getElementById("backup-msg");
+  el.textContent = text;
+  el.style.color = ok ? "#7fd67f" : "#ff8a8a";
+}
+
+function exportConfig() {
+  var box = document.getElementById("backup-text");
+  box.value = JSON.stringify(currentConfig());
+  box.focus();
+  box.select();
+  showBackupMsg("Copy this text and keep it somewhere safe.", true);
+}
+
+// True if the med has the times or interval its schedule needs.
+function goodTimes(m) {
+  if (m.scheduleType === "interval") return m.intervalHours >= 1 && m.intervalHours <= 168;
+  return Array.isArray(m.times) && m.times.length > 0 && m.times.every(function (t) {
+    return t && t.h >= 0 && t.h < 24 && t.m >= 0 && t.m < 60;
+  });
+}
+
+// Returns an error message, or "" if cfg is a config this page can use.
+function checkBackup(cfg) {
+  if (!cfg || typeof cfg !== "object" || !Array.isArray(cfg.meds)) return "This is not a Pebble Meds backup.";
+  if (cfg.meds.length > 16) return "A backup can have at most 16 medications.";
+  for (var i = 0; i < cfg.meds.length; i++) {
+    var m = cfg.meds[i];
+    if (!m || typeof m.name !== "string" || !m.name || typeof m.taker !== "string") {
+      return "Medication " + (i + 1) + " has no name or person.";
+    }
+    if (["fixed", "interval", "weekly"].indexOf(m.scheduleType) < 0 || !goodTimes(m)) {
+      return "Medication " + (i + 1) + " has an unknown schedule.";
+    }
+  }
+  return "";
+}
+
+function importConfig() {
+  var cfg;
+  try {
+    cfg = JSON.parse(document.getElementById("backup-text").value);
+  } catch (e) {
+    showBackupMsg("This is not a Pebble Meds backup.", false);
+    return;
+  }
+  var err = checkBackup(cfg);
+  if (err) { showBackupMsg(err, false); return; }
+  applyConfig(cfg);
+  cfg.meds.forEach(function (m) { if (knownTakers.indexOf(m.taker) < 0) knownTakers.push(m.taker); });
+  renderMedList();
+  showBackupMsg("Imported " + cfg.meds.length + " medication(s). Tap Save & Close to send them to the watch.", true);
+}
 
 // ---------------------------------------------------------------------------
 // Color grid builder
@@ -1220,14 +1316,7 @@ function saveMed() {
 // Save full config and return to watch
 // ---------------------------------------------------------------------------
 function saveConfig() {
-  var cfg = {
-    meds: meds,
-    settings: {
-      snoozeMins:   parseInt(document.getElementById("snooze-mins").value, 10) || 15,
-      privacyMode:  document.getElementById("privacy-mode").checked,
-      knownTakers:  knownTakers
-    }
-  };
+  var cfg = currentConfig();
 
   // Pebble mobile app passes a 'return_to' query parameter containing the
   // correct redirect URL (e.g. pebblejs://close# for hardware, or a
