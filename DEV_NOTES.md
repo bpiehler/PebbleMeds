@@ -83,6 +83,16 @@ Pin IDs use the format `pebble-meds-{medId}-{timestamp}`. The `medId` is a stabl
 
 First-time upgrade: old index-based pins (`pebble-meds-{index}-{ts}`) from before medId exist as permanent orphans until they age past the 48h horizon — unavoidable without knowing historical timestamps.
 
+### Med Supply
+
+A med may count its supply: `supply` pills left, `perDose` taken each time
+(default 1) and `refillAt`, the count to warn at. The phone keeps the count.
+Each Taken from the watch takes `perDose` off (`supply.js`) and saves the
+config. When the count falls to `refillAt`, or to 0, the phone shows "Time to
+refill" on the watch with `Pebble.showSimpleNotificationOnPebble()`. The
+watch does not read these fields, so the config sent to it leaves them out
+(`watchReplacer`) and they take no room in its config buffer.
+
 ### AppMessage Chunking
 
 JSON config is ~3KB; max AppMessage inbox size is 768 bytes. Config is split into chunks of ~200 bytes each, reassembled on watch. Buffer is 3300 bytes.

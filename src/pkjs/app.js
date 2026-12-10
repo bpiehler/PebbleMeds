@@ -81,6 +81,19 @@ function logDoseAction(action, medIndex, ts) {
   }
 }
 
+// Takes a dose from the med's supply, and says on the watch when it is time to refill.
+function countSupply(cfg, medIndex) {
+  var med = cfg && cfg.meds[medIndex];
+  var supply = require('./supply');
+  if (!supply.hasSupply(med)) return;
+  var refill = supply.takeDose(med);
+  saveConfig(cfg);
+  console.log('Supply: ' + med.supply + ' left');
+  if (refill && Pebble.showSimpleNotificationOnPebble) {
+    Pebble.showSimpleNotificationOnPebble('Time to refill', refill);
+  }
+}
+
 function getConfigUrl() {
   try {
     var cfg = loadConfig();
@@ -95,7 +108,7 @@ function getConfigUrl() {
 
 function sendConfigToWatch(cfg) {
   try {
-    var json = JSON.stringify(cfg);
+    var json = JSON.stringify(cfg, require('./supply').watchReplacer);
     var chunks = [];
     for (var i = 0; i < json.length; i += CHUNK_SIZE) {
       chunks.push(json.slice(i, i + CHUNK_SIZE));
@@ -205,6 +218,7 @@ Pebble.addEventListener('appmessage', function (e) {
 
       if (action === 'taken') {
         var cfg = loadConfig();
+        countSupply(cfg, medIndex);
         if (cfg && cfg.meds[medIndex] && cfg.meds[medIndex].scheduleType === 'interval') {
           cfg.meds[medIndex].lastTakenTs = doseTs;
           saveConfig(cfg);
